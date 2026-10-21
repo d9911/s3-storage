@@ -4,5 +4,7 @@ coverage/
 dist/
 documentation/
 .env.s3
-
+*/.DS_Store
+.DS_Store
 .env.native-s3
+Icon

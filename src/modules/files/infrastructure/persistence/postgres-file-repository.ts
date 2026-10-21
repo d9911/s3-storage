@@ -14,6 +14,7 @@ import type {
 } from '../../domain/file.js';
 import { readFile } from 'node:fs/promises';
 import { PostgresStoragePolicies } from './postgres-storage-policies.js';
+import { connectForMigrations } from './connect-for-migrations.js';
 import type { MediaMetadata } from '../../application/ports/media-inspector.js';
 
 export class PostgresFileRepository implements FileRepositoryPort, DeleteRepositoryPort {
@@ -24,7 +25,7 @@ export class PostgresFileRepository implements FileRepositoryPort, DeleteReposit
 
   async initialize() {
     if (!(this.pool instanceof Pool)) throw new Error('Для миграций требуется Pool');
-    const client = await this.pool.connect();
+    const client = await connectForMigrations(this.pool);
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(305001)');
