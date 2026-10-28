@@ -33,7 +33,7 @@
     "format": "prettier --write src test scripts public package.json tsconfig.json eslint.config.mjs",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc && node dist/scripts/build-assets.js",
     "typecheck": "tsc --noEmit",
-    "openapi:docs": "npm run openapi:generate && redocly build-docs openapi.json --output documentation/index.html",
+    "openapi:docs": "npm run openapi:generate && node -e \"require('node:fs').mkdirSync('../archive/docs/api', { recursive: true })\" && redocly build-docs openapi.json --output ../archive/docs/api/files.html",
     "icons:generate": "tsc && node dist/scripts/generate-icons.js && node dist/scripts/build-assets.js"
   },
   "dependencies": {

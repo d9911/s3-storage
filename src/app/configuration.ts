@@ -4,14 +4,12 @@ import type { Environment } from '../shared/infrastructure/environment.js';
 import type { StorageProvider } from '../modules/files/domain/file.js';
 
 import { createAuthorization } from '../modules/access/infrastructure/timepost-authorization.js';
-import { S3Storage, type S3Provider } from '../modules/files/infrastructure/storage/s3-storage.js';
-import { LocalStorage } from '../modules/files/infrastructure/storage/local-storage.js';
-import { YandexDiskStorage } from '../modules/files/infrastructure/storage/yandex-disk-storage.js';
+import { createStorage, retainedStorages, storageProviders } from './storage-profiles.js';
 
 export function configure(environment: Environment) {
   const authMode = environment.FILES_AUTH_MODE ?? 'timepost';
   const provider = environment.STORAGE_PROVIDER ?? 'yandex';
-  if (!['yandex', 'simulator', 's3', 'selectel', 'aws', 'yandex-object'].includes(provider))
+  if (!storageProviders.includes(provider as StorageProvider))
     throw new Error('Неизвестный STORAGE_PROVIDER');
   if (!['timepost', 'api-key'].includes(authMode)) throw new Error('Неизвестный FILES_AUTH_MODE');
   let authorization: Authorization;
@@ -31,19 +29,16 @@ export function configure(environment: Environment) {
   } else {
     authorization = createApiKeyAuthorization(environment);
   }
-  const storage =
-    provider === 'yandex'
-      ? new YandexDiskStorage(environment.YANDEX_DISK_OAUTH_TOKEN)
-      : provider === 'simulator'
-        ? new LocalStorage(environment.STORAGE_DIRECTORY ?? '/data/objects')
-        : new S3Storage(environment, provider as S3Provider);
+  const storage = createStorage(environment, provider as StorageProvider);
   return {
     authorization,
     storage,
+    retainedStorage: retainedStorages(environment, provider as StorageProvider),
     options: {
       authMode: authMode as AuthMode,
       provider: provider as StorageProvider,
       genericFiles: environment.FILES_GENERIC_ENABLED === 'true',
+      uploadsEnabled: environment.FILES_UPLOADS_ENABLED !== 'false',
       deleteEnabled: environment.FILES_DELETE_ENABLED === 'true',
       requireManagedReferences: authMode === 'timepost',
       contentPrefix: environment.FILES_CONTENT_PREFIX ?? '/api/files-service',

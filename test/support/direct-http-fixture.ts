@@ -12,7 +12,12 @@ import { ValidatedMediaInspector } from '../../src/modules/files/infrastructure/
 import { CryptoFileIdentity } from '../../src/modules/files/infrastructure/identity/crypto-file-identity.js';
 import { createHandler } from '../../src/modules/files/presentation/http/file-handler.js';
 import { FileError } from '../../src/shared/application/file-error.js';
-export async function directHttpFixture(port = 0, publicationMedia = false) {
+export async function directHttpFixture(
+  port = 0,
+  publicationMedia = false,
+  publicationBase?: string,
+  provider: 'yandex-object' | 'r2' = 'yandex-object',
+) {
   const references = new Map<string, string[]>();
   const files = new Map<string, FileRecord>();
   const objects = new Map<
@@ -62,8 +67,14 @@ export async function directHttpFixture(port = 0, publicationMedia = false) {
     },
   });
   const storage: StoragePort & DirectUploadStoragePort = {
-    provider: 'yandex-object',
+    provider,
     bucket: 'fixture',
+    async uploadOrigin() {
+      return origin;
+    },
+    publicUrl(id, objectKey) {
+      return publicationBase ? `${publicationBase}/${objectKey ?? id}` : undefined;
+    },
     async ready() {},
     async upload() {},
     async download(id, key) {
@@ -138,7 +149,7 @@ export async function directHttpFixture(port = 0, publicationMedia = false) {
     {
       uiEnabled: true,
       authMode: 'api-key',
-      storageProvider: 'yandex-object',
+      storageProvider: provider,
       contentPrefix: '',
       directUploads: direct,
       maxFileBytes: async () => 150_000_000,

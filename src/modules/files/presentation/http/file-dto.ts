@@ -10,6 +10,7 @@ export interface FileMetadataDto {
   height: number | null;
   durationSeconds?: number;
   url: string;
+  publicationUrl?: string;
   fileName?: string;
   sha256?: string;
   storageProvider?: StorageProvider;
@@ -29,6 +30,8 @@ export interface StorageCapabilitiesDto {
   genericFiles: boolean;
   deleteEnabled: boolean;
   directUploads: boolean;
+  uploadOrigin?: string;
+  downloadOrigins?: string[];
   maxFileBytes: number;
   multipartThreshold: number;
   partSize: number;

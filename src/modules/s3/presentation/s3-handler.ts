@@ -4,7 +4,11 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { S3Error } from '../domain/s3-error.js';
 import type { LocalObjectStore, StoredObject } from '../infrastructure/local-object-store.js';
-import { authenticateS3, type S3AuthenticationOptions } from '../infrastructure/sigv4.js';
+import {
+  acceptsS3Region,
+  authenticateS3,
+  type S3AuthenticationOptions,
+} from '../infrastructure/sigv4.js';
 import {
   checkedBody,
   document,
@@ -22,6 +26,36 @@ const record = (value: unknown): Record<string, unknown> =>
 const unsupported = (): never => {
   throw new S3Error('NotImplemented', 'This S3 operation is not supported', 501);
 };
+
+function etagMatches(value: string, etag: string, weak: boolean): boolean {
+  if (value.trim() === '*') return true;
+  return value
+    .split(',')
+    .some((candidate) => (weak ? candidate.trim().replace(/^W\//, '') : candidate.trim()) === etag);
+}
+
+/** ETag conditions take precedence over their corresponding HTTP date conditions. */
+function preconditions(req: IncomingMessage, url: URL, object: StoredObject, prefix = ''): boolean {
+  const modifiedAt = Math.floor(Date.parse(object.lastModified) / 1000);
+  const match = field(req, url, prefix + 'if-match');
+  if (match !== undefined && !etagMatches(match, object.etag, false))
+    throw new S3Error('PreconditionFailed', 'ETag mismatch', 412);
+  if (match === undefined) {
+    const unmodified = field(req, url, prefix + 'if-unmodified-since');
+    const time = unmodified === undefined ? NaN : Date.parse(unmodified);
+    if (Number.isFinite(time) && modifiedAt > Math.floor(time / 1000))
+      throw new S3Error('PreconditionFailed', 'Object has been modified', 412);
+  }
+  const none = field(req, url, prefix + 'if-none-match');
+  if (none !== undefined) return !etagMatches(none, object.etag, !prefix);
+  const modified = field(req, url, prefix + 'if-modified-since');
+  const time = modified === undefined ? NaN : Date.parse(modified);
+  return !Number.isFinite(time) || modifiedAt > Math.floor(time / 1000);
+}
+
+function discard(stream: AsyncIterable<Uint8Array> | undefined): void {
+  if (stream && 'destroy' in stream) (stream as Readable).destroy();
+}
 export function createS3Handler(store: LocalObjectStore, options: Options) {
   let activeWrites = 0;
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -127,6 +161,7 @@ export function createS3Handler(store: LocalObjectStore, options: Options) {
       }
       if (!key) {
         if (query.has('versioning')) {
+          if (options.compatibility === 'r2') unsupported();
           await store.headBucket(bucket);
           if (method !== 'GET') unsupported();
           reply('VersioningConfiguration', '');
@@ -141,7 +176,7 @@ export function createS3Handler(store: LocalObjectStore, options: Options) {
         if (method === 'PUT') {
           const body = await readXml(req, url, auth.payloadHash);
           const location = record(body.CreateBucketConfiguration).LocationConstraint;
-          if (location && location !== options.region)
+          if (location && (typeof location !== 'string' || !acceptsS3Region(location, options)))
             throw new S3Error('InvalidLocationConstraint', 'Wrong bucket region', 400);
           await store.createBucket(bucket);
           res.setHeader('location', '/' + bucket);
@@ -304,15 +339,23 @@ export function createS3Handler(store: LocalObjectStore, options: Options) {
           if (field(req, url, 'x-amz-copy-source')) {
             await readXml(req, url, auth.payloadHash);
             const source = await copySource();
-            const object = await store.headObject(source.bucket, source.key);
-            const expected = field(req, url, 'x-amz-copy-source-if-match');
-            if (expected && expected !== object.etag)
-              throw new S3Error('PreconditionFailed', 'Source ETag mismatch', 412);
-            const selected = range(field(req, url, 'x-amz-copy-source-range'), object.sizeBytes);
-            const read = await store.getObject(source.bucket, source.key, selected);
-            const part = await store.uploadPart(bucket, key, uploadId, partNumber, read.stream, {
-              expectedSize: selected ? selected.end - selected.start + 1 : object.sizeBytes,
-            });
+            const read = await store.getObject(source.bucket, source.key, (size) =>
+              range(field(req, url, 'x-amz-copy-source-range'), size),
+            );
+            let part;
+            try {
+              if (!preconditions(req, url, read.object, 'x-amz-copy-source-'))
+                throw new S3Error('PreconditionFailed', 'Source condition failed', 412);
+              const selected = range(
+                field(req, url, 'x-amz-copy-source-range'),
+                read.object.sizeBytes,
+              );
+              part = await store.uploadPart(bucket, key, uploadId, partNumber, read.stream, {
+                expectedSize: selected ? selected.end - selected.start + 1 : read.object.sizeBytes,
+              });
+            } finally {
+              discard(read.stream);
+            }
             reply(
               'CopyPartResult',
               tag('LastModified', part.lastModified) + tag('ETag', part.etag),
@@ -411,14 +454,21 @@ export function createS3Handler(store: LocalObjectStore, options: Options) {
           const directive = field(req, url, 'x-amz-metadata-directive') ?? 'COPY';
           if (!['COPY', 'REPLACE'].includes(directive))
             throw new S3Error('InvalidArgument', 'Invalid metadata directive', 400);
-          const object = await store.copyObject(
-            source.bucket,
-            source.key,
-            bucket,
-            key,
-            directive === 'REPLACE' ? objectMetadata(req, url) : undefined,
-            field(req, url, 'x-amz-copy-source-if-match'),
-          );
+          // Verify conditions against the same opened immutable blob that is copied.
+          const read = await store.getObject(source.bucket, source.key);
+          let object;
+          try {
+            if (!preconditions(req, url, read.object, 'x-amz-copy-source-'))
+              throw new S3Error('PreconditionFailed', 'Source condition failed', 412);
+            object = await store.putObject(
+              bucket,
+              key,
+              read.stream,
+              directive === 'REPLACE' ? objectMetadata(req, url) : read.object,
+            );
+          } finally {
+            discard(read.stream);
+          }
           reply(
             'CopyObjectResult',
             tag('LastModified', object.lastModified) + tag('ETag', object.etag),
@@ -459,17 +509,17 @@ export function createS3Handler(store: LocalObjectStore, options: Options) {
             ? await store.getObject(bucket, key, (size) => range(field(req, url, 'range'), size))
             : undefined;
         const object: StoredObject = read?.object ?? (await store.headObject(bucket, key));
-        const discard = () => {
-          if (read?.stream && 'destroy' in read.stream) (read.stream as Readable).destroy();
-        };
-        const match = field(req, url, 'if-match');
-        if (match && match !== '*' && match !== object.etag) {
-          discard();
-          throw new S3Error('PreconditionFailed', 'ETag mismatch', 412);
+        res.setHeader('etag', object.etag);
+        res.setHeader('last-modified', new Date(object.lastModified).toUTCString());
+        let proceed: boolean;
+        try {
+          proceed = preconditions(req, url, object);
+        } catch (error) {
+          discard(read?.stream);
+          throw error;
         }
-        const none = field(req, url, 'if-none-match');
-        if (none && (none === '*' || none === object.etag)) {
-          discard();
+        if (!proceed) {
+          discard(read?.stream);
           res.statusCode = 304;
           res.end();
           return;

@@ -184,6 +184,12 @@ export const fileOpenApi: OpenAPIV3.Document = {
             type: 'string',
             description: 'Приватный путь через same-origin proxy; не внешняя публичная ссылка.',
           },
+          publicationUrl: {
+            type: 'string',
+            format: 'uri',
+            description:
+              'Постоянный публичный HTTPS URL для провайдера публикации, только при явно заданном S3_PUBLIC_BASE_URL. Приватный url просмотра сохраняется отдельно.',
+          },
           mimeType: {
             type: 'string',
             enum: [
@@ -201,7 +207,7 @@ export const fileOpenApi: OpenAPIV3.Document = {
           sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           storageProvider: {
             type: 'string',
-            enum: ['yandex', 'simulator', 's3', 'selectel', 'aws', 'yandex-object'],
+            enum: ['yandex', 'simulator', 's3', 'selectel', 'aws', 'yandex-object', 'r2'],
           },
           createdAt: { type: 'string', format: 'date-time' },
           durationSeconds: { type: 'number', minimum: 0, maximum: 3600 },
@@ -361,7 +367,7 @@ fileOpenApi.paths['/api/v1/storage'] = {
                   properties: {
                     provider: {
                       type: 'string',
-                      enum: ['yandex', 'simulator', 's3', 'selectel', 'aws', 'yandex-object'],
+                      enum: ['yandex', 'simulator', 's3', 'selectel', 'aws', 'yandex-object', 'r2'],
                     },
                     authMode: { type: 'string', enum: ['timepost', 'api-key'] },
                     maxBytes: { type: 'integer', enum: [10485760] },
@@ -369,6 +375,18 @@ fileOpenApi.paths['/api/v1/storage'] = {
                     genericFiles: { type: 'boolean' },
                     deleteEnabled: { type: 'boolean' },
                     directUploads: { type: 'boolean' },
+                    uploadOrigin: {
+                      type: 'string',
+                      format: 'uri',
+                      description:
+                        'Разрешённый origin прямой загрузки текущего S3-провайдера, без подписи и секретов.',
+                    },
+                    downloadOrigins: {
+                      type: 'array',
+                      items: { type: 'string', format: 'uri' },
+                      description:
+                        'Разрешённые origins скачивания активного и сохранённых хранилищ; без credentials и подписей.',
+                    },
                     maxFileBytes: { type: 'integer', maximum: 10000000000 },
                     multipartThreshold: { type: 'integer', enum: [100000000] },
                     partSize: { type: 'integer', enum: [16777216] },

@@ -3,6 +3,7 @@ node_modules/
 coverage/
 dist/
 documentation/
+/docs/
 .env.s3
 */.DS_Store
 .DS_Store

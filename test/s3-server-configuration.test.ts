@@ -23,6 +23,20 @@ test('native S3 is opt-in and uses independent credentials and safe bounds', () 
   assert.equal(config.directory, '/data/s3');
   assert.equal(config.maxObjectBytes, 10_000_000_000);
   assert.equal(config.credentials.accessKeyId, 'local-test');
+  assert.equal(config.credentials.compatibility, 's3');
+  assert.equal(config.credentials.region, 'us-east-1');
+  const r2 = { ...environment, FILES_S3_COMPATIBILITY: 'r2' };
+  assert.equal(configureS3(r2)?.credentials.region, 'auto');
+  for (const region of ['auto', 'us-east-1', '']) {
+    const credentials = configureS3({ ...r2, FILES_S3_REGION: region })!.credentials;
+    assert.equal(credentials.compatibility, 'r2');
+    assert.equal(credentials.region, 'auto');
+  }
+  assert.throws(() => configureS3({ ...r2, FILES_S3_REGION: 'eu-west-1' }), /R2 compatibility/);
+  assert.throws(
+    () => configureS3({ ...environment, FILES_S3_COMPATIBILITY: 'unknown' }),
+    /FILES_S3_COMPATIBILITY/,
+  );
   assert.throws(() => configureS3({ ...environment, FILES_S3_PORT: '0' }), /Invalid FILES_S3_PORT/);
   assert.throws(
     () => configureS3({ ...environment, FILES_S3_MAX_OBJECT_BYTES: '-1' }),

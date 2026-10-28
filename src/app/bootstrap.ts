@@ -15,6 +15,8 @@ import { PostgresStoragePolicies } from '../modules/files/infrastructure/persist
 import { StorageAdminService } from '../modules/files/application/storage-admin-service.js';
 import { storageAdminAuthorization } from '../modules/access/infrastructure/storage-admin-authorization.js';
 import { DirectUploadService } from '../modules/files/application/direct-upload-service.js';
+import { DirectUploadRouter } from '../modules/files/application/direct-upload-router.js';
+import type { StorageProvider } from '../modules/files/domain/file.js';
 import { S3Storage } from '../modules/files/infrastructure/storage/s3-storage.js';
 import { ValidatedMediaInspector } from '../modules/files/infrastructure/media/media-inspector.js';
 import { CryptoFileIdentity } from '../modules/files/infrastructure/identity/crypto-file-identity.js';
@@ -27,7 +29,7 @@ export async function startApplication(): Promise<void> {
     return;
   }
   if (!process.env.DATABASE_URL) throw new Error('Не задан DATABASE_URL');
-  const { authorization, storage, options } = configure(process.env);
+  const { authorization, storage, retainedStorage, options } = configure(process.env);
   const pool = new pg.Pool({
     connectionString: process.env.DATABASE_URL,
     max: 8,
@@ -38,25 +40,37 @@ export async function startApplication(): Promise<void> {
     new URL('../../../migrations/', import.meta.url),
   );
   if (process.env.FILES_ROLE !== 'worker') await repository.initialize();
-  const service = createFileService(repository, storage, authorization.authorizeProject, {
-    genericFiles: options.genericFiles,
-    deleteEnabled: options.deleteEnabled,
-    requireManagedReferences: options.requireManagedReferences,
-  });
+  const service = createFileService(
+    repository,
+    storage,
+    authorization.authorizeProject,
+    {
+      genericFiles: options.genericFiles,
+      deleteEnabled: options.deleteEnabled,
+      requireManagedReferences: options.requireManagedReferences,
+    },
+    retainedStorage,
+  );
   const policies = new PostgresStoragePolicies(pool);
-  const directUploads =
-    storage instanceof S3Storage &&
-    storage.provider === 'yandex-object' &&
-    process.env.S3_ACCESS_KEY_ID &&
-    !process.env.YANDEX_IAM_TOKEN
-      ? new DirectUploadService(
+  const allStorage = [storage, ...retainedStorage];
+  const directServices = new Map<StorageProvider, DirectUploadService>();
+  for (const candidate of allStorage) {
+    if (candidate instanceof S3Storage && candidate.supportsDirectUploads)
+      directServices.set(
+        candidate.provider,
+        new DirectUploadService(
           repository,
-          storage,
+          candidate,
           authorization.authorizeProject,
           new ValidatedMediaInspector(),
           new CryptoFileIdentity(),
-        )
-      : undefined;
+        ),
+      );
+  }
+  const activeDirect = directServices.get(storage.provider ?? 'yandex');
+  const directUploads = directServices.size
+    ? new DirectUploadRouter(repository, activeDirect, directServices)
+    : undefined;
   let providerReady = false;
   try {
     await storage.ready();
@@ -71,23 +85,28 @@ export async function startApplication(): Promise<void> {
         stopping = true;
       });
     let iteration = 0;
+    const readyStorage = new Set<typeof storage>();
     while (!stopping) {
-      try {
-        // Не удаляем объекты, если настройки провайдера стали небезопасными.
-        if (!providerReady || iteration % 60 === 0) {
-          providerReady = false;
-          await storage.ready();
-          providerReady = true;
+      let healthy = true;
+      for (const candidate of allStorage)
+        try {
+          // Не удаляем объекты, если настройки провайдера стали небезопасными.
+          if (!readyStorage.has(candidate) || iteration % 60 === 0) {
+            readyStorage.delete(candidate);
+            await candidate.ready();
+            readyStorage.add(candidate);
+          }
+          if (iteration % 60 === 0) {
+            await repository.enqueueAbandoned(candidate.provider ?? 'yandex');
+            await policies.enqueueRetention(candidate.provider ?? 'yandex');
+          }
+          await processDelete(repository, candidate);
+        } catch {
+          healthy = false;
+          console.error('Очередь удаления временно недоступна');
         }
-        if (iteration++ % 60 === 0) {
-          await repository.enqueueAbandoned(storage.provider);
-          await policies.enqueueRetention(storage.provider);
-        }
-        await processDelete(repository, storage);
-        await writeFile('/tmp/files-worker-ready', 'ok');
-      } catch {
-        console.error('Очередь удаления временно недоступна');
-      }
+      if (healthy) await writeFile('/tmp/files-worker-ready', 'ok');
+      iteration++;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     await pool.end();
@@ -108,6 +127,16 @@ export async function startApplication(): Promise<void> {
           {
             ...options,
             directUploads,
+            directUploadsEnabled: !!activeDirect,
+            directDownloadOrigins: async () => [
+              ...new Set(
+                (
+                  await Promise.all(
+                    [...directServices.values()].map((entry) => entry.uploadOrigin()),
+                  )
+                ).filter((origin): origin is string => !!origin),
+              ),
+            ],
             maxFileBytes: async (userId) => (await policies.policy(userId)).maxFileBytes,
             storageAdminService: new StorageAdminService(
               new PostgresStoragePolicies(pool),

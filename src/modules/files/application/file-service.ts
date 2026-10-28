@@ -17,7 +17,19 @@ export class FileService {
     private readonly mediaInspector: MediaInspector,
     private readonly identity: FileIdentity,
     private readonly options: ServiceOptions = {},
+    private readonly retainedStorage: readonly StoragePort[] = [],
   ) {}
+  private storageFor(file: FileRecord): StoragePort {
+    const storage = [this.storage, ...this.retainedStorage].find(
+      (entry) => (entry.provider ?? 'yandex') === (file.provider ?? 'yandex'),
+    );
+    if (!storage || (file.bucket && (!('bucket' in storage) || storage.bucket !== file.bucket)))
+      throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Хранилище файла не настроено');
+    return storage;
+  }
+  publicationUrl(file: FileRecord): string | undefined {
+    return this.storageFor(file).publicUrl?.(file.id, file.objectKey ?? undefined);
+  }
 
   async upload(
     ownerId: string,
@@ -73,8 +85,7 @@ export class FileService {
     const file = await this.repository.get(id);
     if (!file || ['pending', 'deleted'].includes(file.status ?? ''))
       throw new FileError('FILE_NOT_FOUND', 'Файл не найден');
-    if (file.provider && file.provider !== (this.storage.provider ?? 'yandex'))
-      throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Файл относится к другому провайдеру');
+    this.storageFor(file);
     await this.authorizeProject(userId, file.projectId, write);
     if (write && file.ownerId !== userId)
       throw new FileError(
@@ -92,7 +103,7 @@ export class FileService {
   async content(id: string, userId: string) {
     const file = await this.accessible(id, userId);
     if (file.status !== 'ready') throw new FileError('FILE_DELETING', 'Файл удаляется');
-    return { file, stream: await this.storage.download(id, file.objectKey ?? undefined) };
+    return { file, stream: await this.storageFor(file).download(id, file.objectKey ?? undefined) };
   }
   async thumbnail(bytes: Uint8Array, mimeType: string) {
     if (!mimeType.startsWith('image/') || !this.mediaInspector.thumbnail)
@@ -110,12 +121,12 @@ export class FileService {
     )
       throw new FileError('INVALID_PAGINATION', 'Неверная пагинация');
     await this.authorizeProject(userId, projectId, false);
-    const rows = await this.repository.list(
-      projectId,
-      Number(limit) + 1,
-      cursor,
-      this.storage.provider ?? 'yandex',
+    const pages = await Promise.all(
+      [this.storage, ...this.retainedStorage].map((storage) =>
+        this.repository.list(projectId, Number(limit) + 1, cursor, storage.provider ?? 'yandex'),
+      ),
     );
+    const rows = pages.flat().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return {
       items: rows.slice(0, Number(limit)),
       nextCursor: rows.length > Number(limit) ? rows[Number(limit) - 1]!.id : null,
@@ -126,8 +137,7 @@ export class FileService {
     const file = await this.repository.get(id);
     if (!file) throw new FileError('FILE_NOT_FOUND', 'Файл не найден');
     await this.authorizeProject(userId, file.projectId, false);
-    if (file.provider !== (this.storage.provider ?? 'yandex'))
-      throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Файл другого провайдера');
+    this.storageFor(file);
     const job = await this.repository.deleteStatus(id);
     if (!job) throw new FileError('NOT_FOUND', 'Удаление не запрашивалось');
     return { ...job, maxAttempts: 10 };

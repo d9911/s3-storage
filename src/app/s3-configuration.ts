@@ -2,6 +2,12 @@ import type { Environment } from '../shared/infrastructure/environment.js';
 
 export function configureS3(environment: Environment) {
   if (environment.FILES_S3_ENABLED !== 'true') return undefined;
+  const compatibility = environment.FILES_S3_COMPATIBILITY ?? 's3';
+  if (compatibility !== 's3' && compatibility !== 'r2')
+    throw new Error('FILES_S3_COMPATIBILITY must be s3 or r2');
+  const region = environment.FILES_S3_REGION ?? (compatibility === 'r2' ? 'auto' : 'us-east-1');
+  if (compatibility === 'r2' && !['auto', 'us-east-1', ''].includes(region))
+    throw new Error('R2 compatibility requires region auto, us-east-1 or an empty alias');
   const accessKeyId = environment.FILES_S3_ACCESS_KEY_ID;
   const secretAccessKey = environment.FILES_S3_SECRET_ACCESS_KEY;
   if (!accessKeyId || !secretAccessKey || secretAccessKey.length < 32)
@@ -24,12 +30,14 @@ export function configureS3(environment: Environment) {
   }
   return {
     directory: environment.FILES_S3_DIRECTORY ?? '/data/s3',
+    bucket: environment.FILES_S3_BUCKET || undefined,
     port,
     maxObjectBytes,
     credentials: {
       accessKeyId,
       secretAccessKey,
-      region: environment.FILES_S3_REGION ?? 'us-east-1',
+      region: compatibility === 'r2' ? 'auto' : region,
+      compatibility: compatibility as 's3' | 'r2',
       corsOrigins,
     },
   };

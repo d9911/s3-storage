@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { standaloneArguments } from '../scripts/standalone-config.js';
 
 test('все провайдеры запускают один проект Files с общей конфигурацией', () => {
-  for (const provider of ['simulator', 'yandex', 's3', 'aws', 'selectel', 'yandex-object']) {
+  for (const provider of ['simulator', 'yandex', 's3', 'aws', 'selectel', 'yandex-object', 'r2']) {
     const args = standaloneArguments('start', { STORAGE_PROVIDER: provider });
     assert.equal(args[args.indexOf('-p') + 1], 'timepost-files-standalone');
     assert.equal(args[args.indexOf('--env-file') + 1], '.env');

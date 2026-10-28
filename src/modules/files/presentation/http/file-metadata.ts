@@ -1,6 +1,10 @@
 import type { FileMetadataDto } from './file-dto.js';
 import type { FileRecord } from '../../domain/file.js';
-export function publicMetadata(file: FileRecord, prefix = '/api/files-service'): FileMetadataDto {
+export function publicMetadata(
+  file: FileRecord,
+  prefix = '/api/files-service',
+  publicationUrl?: string,
+): FileMetadataDto {
   return {
     id: file.id,
     mediaFileId: file.id,
@@ -11,6 +15,7 @@ export function publicMetadata(file: FileRecord, prefix = '/api/files-service'):
     height: file.height,
     ...(file.durationSeconds != null ? { durationSeconds: file.durationSeconds } : {}),
     url: `${prefix}/api/v1/files/${file.id}/content`,
+    ...(publicationUrl ? { publicationUrl } : {}),
     ...(file.fileName ? { fileName: file.fileName } : {}),
     ...(file.sha256 ? { sha256: file.sha256 } : {}),
     ...(file.provider ? { storageProvider: file.provider } : {}),

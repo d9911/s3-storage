@@ -67,7 +67,15 @@ async function load(append = false) {
             await request(`/api/v1/files/${file.id}/download`)
           ).json()) as ApiSuccess<{ url: string; expiresIn: number }>;
           const link = document.createElement('a');
-          link.href = trustedStorageUrl(value.data.url);
+          const downloadOrigin = capabilities.downloadOrigins?.find(
+            (origin) => new URL(value.data.url).origin === origin,
+          );
+          if (capabilities.downloadOrigins && !downloadOrigin)
+            throw new Error('Неизвестное хранилище скачивания');
+          link.href = trustedStorageUrl(
+            value.data.url,
+            downloadOrigin ?? capabilities.uploadOrigin,
+          );
           link.download = file.fileName ?? file.id;
           link.rel = 'noreferrer';
           link.click();

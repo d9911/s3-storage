@@ -10,6 +10,7 @@ import type { FileHttpOptions } from './contracts.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Authorization } from '../../../access/contracts.js';
 import type { FileService } from '../../application/file-service.js';
+import type { FileRecord } from '../../domain/file.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -42,6 +43,8 @@ export function createHandler(
 ) {
   let uploads = 0;
   let downloads = 0;
+  const metadata = (file: FileRecord) =>
+    publicMetadata(file, options.contentPrefix, service.publicationUrl(file));
   return async (request: IncomingMessage, response: ServerResponse) => {
     let countedDownload = false;
     const json = (status: number, value: unknown) => {
@@ -61,13 +64,13 @@ export function createHandler(
       }
       const uiAsset = options.uiEnabled ? publicUiAsset(url.pathname) : undefined;
       if (request.method === 'GET' && uiAsset) {
+        const uploadOrigin = await options.directUploads?.uploadOrigin();
         response.writeHead(200, {
           'Server-Timing': requestTiming(),
           'Content-Type': uiAsset.contentType,
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-store',
-          'Content-Security-Policy':
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; connect-src 'self' https://storage.yandexcloud.net https://*.storage.yandexcloud.net; manifest-src 'self'; worker-src 'self'",
+          'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; connect-src 'self' ${uploadOrigin ?? 'https://storage.yandexcloud.net https://*.storage.yandexcloud.net'}; manifest-src 'self'; worker-src 'self'`,
         });
         return response.end(await readFile(new URL(uiAsset.name, options.staticDirectory)));
       }
@@ -151,7 +154,11 @@ export function createHandler(
             authMode: options.authMode ?? 'timepost',
             maxBytes,
             maxVideoBytes,
-            directUploads: Boolean(options.directUploads),
+            directUploads: options.directUploadsEnabled ?? Boolean(options.directUploads),
+            uploadOrigin: await options.directUploads?.uploadOrigin(),
+            ...(options.directDownloadOrigins
+              ? { downloadOrigins: await options.directDownloadOrigins() }
+              : {}),
             maxFileBytes:
               options.directUploads && options.maxFileBytes
                 ? await options.maxFileBytes(userId)
@@ -163,6 +170,8 @@ export function createHandler(
           },
         });
       if (request.method === 'POST' && url.pathname.startsWith('/api/v1/media/upload/')) {
+        if (url.pathname === '/api/v1/media/upload/init' && options.uploadsEnabled === false)
+          throw new FileError('UPLOAD_BUSY', 'Загрузка временно недоступна; повторите позже');
         const direct = options.directUploads;
         if (!direct)
           throw new FileError('STORAGE_NOT_CONFIGURED', 'Прямая загрузка S3 не настроена');
@@ -219,13 +228,12 @@ export function createHandler(
             throw new FileError('INVALID_FILE_ID', 'Неверные части загрузки');
           return json(200, {
             success: true,
-            data: publicMetadata(
+            data: metadata(
               await direct.complete(
                 userId,
                 body.uploadId,
                 body.parts as { partNumber: number; etag: string }[] | undefined,
               ),
-              options.contentPrefix,
             ),
           });
         }
@@ -244,11 +252,13 @@ export function createHandler(
           success: true,
           data: {
             ...page,
-            items: page.items.map((file) => publicMetadata(file, options.contentPrefix)),
+            items: page.items.map(metadata),
           },
         });
       }
       if (request.method === 'POST' && url.pathname === '/api/v1/files') {
+        if (options.uploadsEnabled === false)
+          throw new FileError('UPLOAD_BUSY', 'Загрузка временно недоступна; повторите позже');
         if (uploads >= 4) throw new FileError('UPLOAD_BUSY', 'Повторите загрузку позже');
         if (
           !options.genericFiles &&
@@ -266,7 +276,7 @@ export function createHandler(
         try {
           return json(201, {
             success: true,
-            data: publicMetadata(
+            data: metadata(
               await service.upload(
                 userId,
                 url.searchParams.get('projectId'),
@@ -277,7 +287,6 @@ export function createHandler(
                 request.headers['content-type']?.split(';')[0] ?? 'application/octet-stream',
                 url.searchParams.get('fileName') ?? 'file',
               ),
-              options.contentPrefix,
             ),
           });
         } finally {
@@ -304,7 +313,7 @@ export function createHandler(
         if (!match[2])
           return json(200, {
             success: true,
-            data: publicMetadata(await service.metadata(match[1]!, userId), options.contentPrefix),
+            data: metadata(await service.metadata(match[1]!, userId)),
           });
         if (downloads >= 4) throw new FileError('UPLOAD_BUSY', 'Повторите скачивание позже');
         downloads++;

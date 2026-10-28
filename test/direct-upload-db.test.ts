@@ -37,7 +37,7 @@ test(
           width: null,
           height: null,
           fileName: 'original.png',
-          provider: 'yandex-object',
+          provider: 'r2',
           bucket: 'test-media',
           incomingKey: `incoming/${ownerId}/2/${id}/original.png`,
           objectKey: `media/${ownerId}/2/${id}/original.png`,
@@ -49,7 +49,13 @@ test(
       await repo.insert(file);
       await repo.setMultipart(file.id, 's3-upload');
       const stored = (await repo.get(file.id))!;
-      for (const field of ['bucket', 'incomingKey', 'objectKey', 'socialNetwork'] as const)
+      for (const field of [
+        'provider',
+        'bucket',
+        'incomingKey',
+        'objectKey',
+        'socialNetwork',
+      ] as const)
         assert.equal(stored[field], file[field]);
       assert.equal(stored.multipartUploadId, 's3-upload');
       assert.equal(
@@ -128,7 +134,7 @@ test(
       await assert.rejects(repo.setMultipart(cancelled.id, 'late-upload'), {
         code: 'FILE_NOT_FOUND',
       });
-      const job = (await repo.claimDelete('yandex-object'))!;
+      const job = (await repo.claimDelete('r2'))!;
       assert.equal(job.fileId, cancelled.id);
       assert.equal(job.bucket, cancelled.bucket);
       assert.equal(job.incomingKey, cancelled.incomingKey);
@@ -140,7 +146,7 @@ test(
       ]);
       const calls: string[] = [];
       const storage = {
-        provider: 'yandex-object' as const,
+        provider: 'r2' as const,
         bucket: 'test-media',
         async abortMultipart(key: string, uploadId: string) {
           assert.equal(key, cancelled.incomingKey);

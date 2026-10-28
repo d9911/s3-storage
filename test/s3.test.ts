@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { S3Storage } from '../src/modules/files/infrastructure/storage/s3-storage.js';
+import {
+  DeleteObjectCommand,
+  GetBucketVersioningCommand,
+  HeadBucketCommand,
+} from '@aws-sdk/client-s3';
 const environment = {
   S3_BUCKET: 'timepost-files',
   S3_REGION: 'us-east-1',
@@ -51,6 +56,23 @@ test('локальный HTTP включается явно, ID объектов
   );
   assert.throws(() => storage.key('../other-file'));
   storage.client.destroy();
+  assert.throws(
+    () => new S3Storage({ ...environment, S3_PUBLIC_ENDPOINT: 'http://files-s3:3051' }),
+    /HTTPS/,
+  );
+  assert.throws(
+    () =>
+      new S3Storage({
+        ...environment,
+        S3_PUBLIC_ENDPOINT: 'https://user:secret@media.example.test',
+      }),
+    /S3_PUBLIC_ENDPOINT/,
+  );
+  assert.throws(
+    () =>
+      new S3Storage({ ...environment, S3_COMPATIBILITY: 'r2', S3_ALLOW_INSECURE_LOCAL: 'true' }),
+    /S3_COMPATIBILITY/,
+  );
 });
 test('провайдеры имеют отдельную идентичность, AWS допускает стандартную цепочку credentials', async () => {
   for (const provider of ['selectel', 'aws', 'yandex-object'] as const) {
@@ -67,6 +89,91 @@ test('провайдеры имеют отдельную идентичност�
   );
   assert.equal(await yandex.client.config.region(), 'ru-central1');
   yandex.client.destroy();
+  const endpoint = `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`;
+  const r2 = new S3Storage(
+    {
+      ...environment,
+      S3_ENDPOINT: endpoint,
+      S3_REGION: '',
+      S3_PUBLIC_BASE_URL: 'https://media.example.test/photos/',
+    },
+    'r2',
+  );
+  const commands: object[] = [];
+  r2.client.send = (async (command: object) => {
+    commands.push(command);
+    if (command instanceof GetBucketVersioningCommand) throw new Error('NotImplemented');
+    return {};
+  }) as typeof r2.client.send;
+  try {
+    assert.equal(r2.provider, 'r2');
+    assert.equal(await r2.client.config.region(), 'auto');
+    assert.equal(r2.supportsDirectUploads, true);
+    assert.equal(await r2.uploadOrigin(), endpoint);
+    assert.equal(
+      r2.publicUrl('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'),
+      'https://media.example.test/photos/timepost/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    );
+    assert.equal(
+      r2.publicUrl('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'media/1/2/original.png'),
+      'https://media.example.test/photos/media/1/2/original.png',
+    );
+    await r2.ready();
+    await r2.delete('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    assert.deepEqual(
+      commands.map((command) => command.constructor.name),
+      [HeadBucketCommand.name, HeadBucketCommand.name, DeleteObjectCommand.name],
+    );
+    commands.length = 0;
+    await r2.deleteObject('incoming/user/project/upload/original.png');
+    assert.deepEqual(
+      commands.map((command) => command.constructor.name),
+      [HeadBucketCommand.name, DeleteObjectCommand.name],
+    );
+  } finally {
+    r2.client.destroy();
+  }
+  for (const invalid of [
+    'https://storage.example.test',
+    'http://localhost:9000',
+    `${endpoint}:9443`,
+  ])
+    assert.throws(() => new S3Storage({ ...environment, S3_ENDPOINT: invalid }, 'r2'), /R2/);
+  assert.throws(
+    () => new S3Storage({ ...environment, S3_ENDPOINT: endpoint, S3_REGION: 'ru-central1' }, 'r2'),
+    /R2/,
+  );
+  for (const base of [
+    'http://media.example.test',
+    'https://user:secret@media.example.test',
+    'https://media.example.test?token=secret',
+    'https://media.example.test/#fragment',
+  ])
+    assert.throws(
+      () => new S3Storage({ ...environment, S3_PUBLIC_BASE_URL: base }),
+      /S3_PUBLIC_BASE_URL/,
+    );
+  const local = new S3Storage({
+    ...environment,
+    S3_ENDPOINT: 'http://files-s3:3051',
+    S3_PUBLIC_ENDPOINT: 'http://localhost:3062',
+    S3_ALLOW_INSECURE_LOCAL: 'true',
+    S3_COMPATIBILITY: 'r2',
+  });
+  const localCommands: string[] = [];
+  local.client.send = (async (command: object) => {
+    localCommands.push(command.constructor.name);
+    if (command instanceof GetBucketVersioningCommand) throw new Error('NotImplemented');
+    return {};
+  }) as typeof local.client.send;
+  try {
+    assert.equal((await local.client.config.endpoint!()).hostname, 'files-s3');
+    assert.equal(await local.uploadOrigin(), 'http://localhost:3062');
+    await local.ready();
+    assert.deepEqual(localCommands, ['HeadBucketCommand']);
+  } finally {
+    local.client.destroy();
+  }
 });
 
 test('S3 HTTP: AWS SigV4 и Yandex IAM используют одинаковые операции и байты', async () => {

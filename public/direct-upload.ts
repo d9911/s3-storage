@@ -1,4 +1,4 @@
-/** The application authorizes uploads; object bytes travel directly to Yandex S3. */
+/** The application authorizes uploads; object bytes travel directly to the configured S3. */
 export type UploadRequest = (path: string, options?: RequestInit) => Promise<Response>;
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -24,7 +24,7 @@ async function data(
     throw new Error('Файловый сервис вернул неверный ответ');
   return envelope.data;
 }
-export function trustedStorageUrl(value: unknown): string {
+export function trustedStorageUrl(value: unknown, uploadOrigin?: unknown): string {
   if (typeof value !== 'string') throw new Error('Неверный адрес хранилища');
   const url = new URL(value);
   const yandex =
@@ -35,12 +35,24 @@ export function trustedStorageUrl(value: unknown): string {
     ['localhost', '127.0.0.1'].includes(location.hostname) &&
     ['localhost', '127.0.0.1'].includes(url.hostname) &&
     url.protocol === location.protocol;
-  if (
-    url.username ||
-    url.password ||
-    url.hash ||
-    (!(yandex && url.protocol === 'https:' && (!url.port || url.port === '443')) && !local)
-  )
+  let configured = false;
+  if (uploadOrigin !== undefined) {
+    if (typeof uploadOrigin !== 'string') throw new Error('Неверный origin хранилища');
+    const origin = new URL(uploadOrigin);
+    if (
+      origin.origin !== uploadOrigin ||
+      origin.username ||
+      origin.password ||
+      (origin.protocol !== 'https:' && !(local && origin.origin === url.origin))
+    )
+      throw new Error('Неверный origin хранилища');
+    configured = origin.origin === url.origin;
+  }
+  const trusted =
+    uploadOrigin === undefined
+      ? (yandex && url.protocol === 'https:' && (!url.port || url.port === '443')) || local
+      : configured;
+  if (url.username || url.password || url.hash || !trusted)
     throw new Error('Небезопасный адрес хранилища');
   return url.href;
 }
@@ -49,6 +61,7 @@ async function put(
   headers: unknown,
   body: Blob,
   signal?: AbortSignal,
+  uploadOrigin?: unknown,
 ): Promise<Response> {
   if (
     !record(headers) ||
@@ -58,7 +71,7 @@ async function put(
     )
   )
     throw new Error('Неверные заголовки хранилища');
-  const response = await fetch(trustedStorageUrl(url), {
+  const response = await fetch(trustedStorageUrl(url, uploadOrigin), {
     method: 'PUT',
     headers: headers as Record<string, string>,
     body,
@@ -129,7 +142,7 @@ export async function uploadFile(
       throw new Error('Сессия загрузки истекла');
     const parts: { partNumber: number; etag: string }[] = [];
     if (session.mode === 'put' && file.size < capabilities.multipartThreshold) {
-      await put(session.uploadUrl, session.headers, file, signal);
+      await put(session.uploadUrl, session.headers, file, signal, capabilities.uploadOrigin);
     } else if (
       session.mode === 'multipart' &&
       file.size >= capabilities.multipartThreshold &&
@@ -143,6 +156,7 @@ export async function uploadFile(
           part.headers,
           file.slice((partNumber - 1) * session.partSize, partNumber * session.partSize),
           signal,
+          capabilities.uploadOrigin,
         );
         const etag = response.headers.get('ETag');
         if (!etag) throw new Error('Хранилище не вернуло ETag: проверьте CORS');

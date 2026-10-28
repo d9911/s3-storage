@@ -80,6 +80,12 @@ components:
         projectId:
           pattern: ^\d+$
           type: string
+        publicationUrl:
+          description: >-
+            Постоянный публичный HTTPS URL для провайдера публикации, только при явно заданном S3_PUBLIC_BASE_URL.
+            Приватный url просмотра сохраняется отдельно.
+          format: uri
+          type: string
         sha256:
           pattern: ^[a-f0-9]{64}$
           type: string
@@ -95,6 +101,7 @@ components:
             - selectel
             - aws
             - yandex-object
+            - r2
           type: string
         url:
           description: Приватный путь через same-origin proxy; не внешняя публичная ссылка.
@@ -3280,8 +3287,8 @@ paths:
   /api/v1/media/upload/cancel:
     post:
       description: >-
-        Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned
-        URL — временное разрешение, секретный ключ браузеру не передаётся.
+        Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая
+        Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.
       operationId: cancelMediaUpload
       requestBody:
         content:
@@ -3718,8 +3725,8 @@ paths:
   /api/v1/media/upload/init:
     post:
       description: >-
-        Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned
-        URL — временное разрешение, секретный ключ браузеру не передаётся.
+        Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая
+        Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.
       operationId: initMediaUpload
       requestBody:
         content:
@@ -3973,8 +3980,8 @@ paths:
   /api/v1/media/upload/part:
     post:
       description: >-
-        Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned
-        URL — временное разрешение, секретный ключ браузеру не передаётся.
+        Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая
+        Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.
       operationId: signMediaPart
       requestBody:
         content:
@@ -4215,6 +4222,12 @@ paths:
                         type: boolean
                       directUploads:
                         type: boolean
+                      downloadOrigins:
+                        description: Разрешённые origins скачивания активного и сохранённых хранилищ; без credentials и подписей.
+                        items:
+                          format: uri
+                          type: string
+                        type: array
                       genericFiles:
                         type: boolean
                       maxBytes:
@@ -4244,6 +4257,11 @@ paths:
                           - selectel
                           - aws
                           - yandex-object
+                          - r2
+                        type: string
+                      uploadOrigin:
+                        description: Разрешённый origin прямой загрузки текущего S3-провайдера, без подписи и секретов.
+                        format: uri
                         type: string
                     required:
                       - provider

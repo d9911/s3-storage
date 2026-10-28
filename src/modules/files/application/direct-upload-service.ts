@@ -34,6 +34,9 @@ export class DirectUploadService {
     private readonly inspector: MediaInspector,
     private readonly identity: FileIdentity,
   ) {}
+  async uploadOrigin(): Promise<string | undefined> {
+    return this.storage.uploadOrigin?.();
+  }
 
   async init(ownerId: string, input: UploadInput) {
     if (!/^\d+$/.test(ownerId) || !/^\d+$/.test(input.projectId))
@@ -69,7 +72,7 @@ export class DirectUploadService {
       width: null,
       height: null,
       fileName: input.fileName,
-      provider: 'yandex-object',
+      provider: this.storage.provider,
       bucket: this.storage.bucket,
       incomingKey,
       objectKey: `media/${base}`,
@@ -120,7 +123,7 @@ export class DirectUploadService {
     if (
       !file ||
       file.ownerId !== ownerId ||
-      file.provider !== 'yandex-object' ||
+      file.provider !== this.storage.provider ||
       file.bucket !== this.storage.bucket ||
       !file.incomingKey ||
       !file.objectKey
@@ -159,7 +162,7 @@ export class DirectUploadService {
     this.validating++;
     try {
       const result = await this.repository.completeUpload(id, ownerId, async (file) => {
-        if (file.bucket !== this.storage.bucket || file.provider !== 'yandex-object')
+        if (file.bucket !== this.storage.bucket || file.provider !== this.storage.provider)
           throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Загрузка другого провайдера');
         if (file.multipartUploadId) {
           let alreadyUploaded = false;
@@ -242,7 +245,20 @@ export class DirectUploadService {
     return { uploadId: id, status: 'deleting' };
   }
   async downloadUrl(file: FileRecord) {
-    if (!file.objectKey || file.bucket !== this.storage.bucket || file.provider !== 'yandex-object')
+    if (
+      file.provider !== this.storage.provider ||
+      (file.bucket != null && file.bucket !== this.storage.bucket)
+    )
+      throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Нет S3-объекта текущего бакета');
+    if (file.objectKey == null) {
+      if (!this.storage.presignFileGet)
+        throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Подписание старых файлов не настроено');
+      return {
+        url: await this.storage.presignFileGet(file.id, file.fileName ?? 'file', expiresIn),
+        expiresIn,
+      };
+    }
+    if (file.bucket !== this.storage.bucket)
       throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Нет S3-объекта текущего бакета');
     return {
       url: await this.storage.presignGet(file.objectKey, file.fileName ?? 'file', expiresIn),
@@ -250,7 +266,11 @@ export class DirectUploadService {
     };
   }
   async content(file: FileRecord, range?: string) {
-    if (file.bucket !== this.storage.bucket || !file.objectKey)
+    if (
+      file.provider !== this.storage.provider ||
+      file.bucket !== this.storage.bucket ||
+      !file.objectKey
+    )
       throw new FileError('STORAGE_PROVIDER_MISMATCH', 'Объект другого бакета');
     return this.storage.downloadObject(file.objectKey, undefined, range);
   }

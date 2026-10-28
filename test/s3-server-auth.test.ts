@@ -5,7 +5,10 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { authenticateS3 } from '../src/modules/s3/infrastructure/sigv4.js';
+import {
+  authenticateS3,
+  type S3AuthenticationOptions,
+} from '../src/modules/s3/infrastructure/sigv4.js';
 import { S3Error } from '../src/modules/s3/domain/s3-error.js';
 
 const date = new Date('2013-05-24T00:00:00Z');
@@ -31,7 +34,12 @@ function request(url: URL, method = 'GET', headers: Record<string, string> = {})
   return result;
 }
 
-function rejects(url: URL, req: IncomingMessage, code: string, override = options): void {
+function rejects(
+  url: URL,
+  req: IncomingMessage,
+  code: string,
+  override: S3AuthenticationOptions = options,
+): void {
   assert.throws(
     () => authenticateS3(req, url, override),
     (error: unknown) => error instanceof S3Error && error.code === code,
@@ -164,6 +172,34 @@ test('S3 SigV4 authenticates current AWS SDK presigned URLs with Unicode, slashe
       ),
     );
     assert.equal(authenticateS3(request(url), url, options).principal, options.accessKeyId);
+    const r2 = { ...options, compatibility: 'r2' as const, region: 'auto' };
+    for (const region of ['auto', 'us-east-1', '']) {
+      const signed = new URL(
+        await getSignedUrl(
+          client,
+          new GetObjectCommand({
+            Bucket: 'media',
+            Key: 'profile/r2.txt',
+          }),
+          { signingDate: date, expiresIn: 600, signingRegion: region },
+        ),
+      );
+      assert.equal(authenticateS3(request(signed), signed, r2).principal, options.accessKeyId);
+      if (region !== options.region)
+        rejects(signed, request(signed), 'AuthorizationHeaderMalformed');
+      const tampered = new URL(signed);
+      tampered.searchParams.set(
+        'X-Amz-Credential',
+        `${options.accessKeyId}/20130524/${region === 'auto' ? 'us-east-1' : 'auto'}/s3/aws4_request`,
+      );
+      rejects(tampered, request(tampered), 'SignatureDoesNotMatch', r2);
+      const wrongRegion = new URL(signed);
+      wrongRegion.searchParams.set(
+        'X-Amz-Credential',
+        `${options.accessKeyId}/20130524/eu-west-1/s3/aws4_request`,
+      );
+      rejects(wrongRegion, request(wrongRegion), 'AuthorizationHeaderMalformed', r2);
+    }
   } finally {
     client.destroy();
   }

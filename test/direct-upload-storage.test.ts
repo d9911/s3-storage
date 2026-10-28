@@ -36,6 +36,22 @@ test('direct PUT and GET links use Yandex SigV4, signed constraints and metadata
       await storage.presignGet('media/user/project/media/original.mp4', 'видео.mp4', 60),
     );
     assert.match(get.searchParams.get('response-content-disposition')!, /UTF-8''/);
+    const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const legacy = new URL(await storage.presignFileGet(id, 'старое фото.png', 60));
+    assert.equal(legacy.pathname, `/test-media/timepost/${id}`);
+    assert.equal(legacy.searchParams.get('X-Amz-Expires'), '60');
+    assert.equal(
+      legacy.searchParams.get('response-content-disposition'),
+      `attachment; filename*=UTF-8''${encodeURIComponent('старое фото.png')}`,
+    );
+    await assert.rejects(storage.presignFileGet('../other', 'x', 60));
+    await assert.rejects(storage.presignFileGet(`media/${id}`, 'x', 60));
+    await assert.rejects(storage.presignGet(`timepost/${id}`, 'x', 60));
+    const part = new URL(
+      await storage.presignPart('incoming/user/project/upload/original.mp4', 'upload', 1, 42, 60),
+    );
+    assert.match(part.searchParams.get('X-Amz-SignedHeaders')!, /content-length/);
+    assert.ok(!part.searchParams.get('X-Amz-SignedHeaders')!.split(';').includes('content-type'));
     await assert.rejects(storage.presignGet('../other', 'x', 60));
   } finally {
     storage.client.destroy();
@@ -49,6 +65,10 @@ test('IAM legacy mode cannot issue presigned permissions', async () => {
   );
   try {
     await assert.rejects(storage.presignGet('media/a/b/c/original.mp4', 'x', 60), /статические/);
+    await assert.rejects(
+      storage.presignFileGet('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'x', 60),
+      /статические/,
+    );
   } finally {
     storage.client.destroy();
   }

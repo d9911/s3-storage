@@ -1,5 +1,9 @@
+import type { StorageProvider } from '../../domain/file.js';
+
 export interface DirectUploadStoragePort {
+  readonly provider: StorageProvider;
   readonly bucket: string;
+  uploadOrigin?(): Promise<string>;
   presignPut(
     key: string,
     mimeType: string,
@@ -8,6 +12,7 @@ export interface DirectUploadStoragePort {
     expiresIn: number,
   ): Promise<string>;
   presignGet(key: string, fileName: string, expiresIn: number): Promise<string>;
+  presignFileGet?(id: string, fileName: string, expiresIn: number): Promise<string>;
   createMultipart(key: string, mimeType: string, metadata: Record<string, string>): Promise<string>;
   presignPart(
     key: string,

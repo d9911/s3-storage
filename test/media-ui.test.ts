@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { uploadFile } from '../public/direct-upload.js';
+import { uploadFile, trustedStorageUrl } from '../public/direct-upload.js';
 import { previewType, suggestUniqueFileName } from '../public/media-helpers.js';
 
 test('имена сохраняют расширение и обходят все известные совпадения', () => {
@@ -42,4 +42,45 @@ test('предпросмотр разрешает медиа и не откры�
     '3',
   );
   assert.ok(paths[1]?.startsWith('/api/v1/files?'));
+  for (const origin of [
+    'https://custom.storage.example.test',
+    `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`,
+  ]) {
+    assert.equal(
+      trustedStorageUrl(`${origin}/bucket/object?signature=temporary`, origin),
+      `${origin}/bucket/object?signature=temporary`,
+    );
+    assert.throws(
+      () => trustedStorageUrl('https://other.example.test/object', origin),
+      /Небезопасный/,
+    );
+    assert.throws(() => trustedStorageUrl(`${origin}/object`, `${origin}/path`), /origin/);
+    assert.throws(
+      () => trustedStorageUrl(`${origin}/object`, 'http://custom.storage.example.test'),
+      /origin/,
+    );
+  }
+  const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    value: new URL('http://localhost:3000'),
+    configurable: true,
+  });
+  try {
+    assert.equal(trustedStorageUrl('http://localhost:9000/object'), 'http://localhost:9000/object');
+    assert.equal(
+      trustedStorageUrl('http://localhost:9000/object', 'http://localhost:9000'),
+      'http://localhost:9000/object',
+    );
+    assert.throws(
+      () => trustedStorageUrl('http://localhost:9001/object', 'http://localhost:9000'),
+      /origin/,
+    );
+    assert.throws(
+      () => trustedStorageUrl('http://localhost:9001/object', 'https://storage.example.test'),
+      /Небезопасный/,
+    );
+  } finally {
+    if (locationDescriptor) Object.defineProperty(globalThis, 'location', locationDescriptor);
+    else Reflect.deleteProperty(globalThis, 'location');
+  }
 });

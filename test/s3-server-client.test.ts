@@ -16,6 +16,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   GetBucketLocationCommand,
+  GetBucketVersioningCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
@@ -37,11 +38,14 @@ import { createS3Handler } from '../src/modules/s3/presentation/s3-handler.js';
 const credentials = { accessKeyId: 'local-access', secretAccessKey: 'local-secret-for-tests' };
 const region = 'ru-central1';
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, compatibility: 's3' | 'r2' = 's3') {
   const directory = await mkdtemp(join(tmpdir(), 'files-native-s3-'));
   const store = new LocalObjectStore(directory);
   await store.initialize();
-  const server = createServer(createS3Handler(store, { ...credentials, region }));
+  const configuredRegion = compatibility === 'r2' ? 'auto' : region;
+  const server = createServer(
+    createS3Handler(store, { ...credentials, region: configuredRegion, compatibility }),
+  );
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
@@ -49,7 +53,7 @@ async function fixture(t: TestContext) {
   const endpoint = `http://127.0.0.1:${address.port}`;
   const client = new S3Client({
     endpoint,
-    region,
+    region: configuredRegion,
     credentials,
     forcePathStyle: true,
     maxAttempts: 1,
@@ -118,6 +122,39 @@ test('native S3: SDK сохраняет байты, metadata, Range, overwrite �
   assert.equal(head.ContentType, 'text/plain');
   assert.deepEqual(head.Metadata, { source: 'local-test' });
   assert.equal(head.ETag, put.ETag);
+  assert.ok(head.LastModified);
+  const older = new Date(head.LastModified.getTime() - 1000);
+  const newer = new Date(head.LastModified.getTime() + 1000);
+  for (const Command of [GetObjectCommand, HeadObjectCommand]) {
+    for (const condition of [
+      { IfModifiedSince: head.LastModified },
+      { IfModifiedSince: newer },
+      { IfNoneMatch: head.ETag, IfModifiedSince: older },
+    ])
+      await assert.rejects(
+        client.send(new Command({ Bucket, Key, ...condition })),
+        (error: unknown) =>
+          (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 304,
+      );
+    for (const condition of [
+      { IfUnmodifiedSince: older },
+      { IfMatch: '"missing"', IfUnmodifiedSince: newer },
+    ])
+      await assert.rejects(
+        client.send(new Command({ Bucket, Key, ...condition })),
+        (error: unknown) =>
+          (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 412,
+      );
+    for (const condition of [
+      { IfModifiedSince: older },
+      { IfUnmodifiedSince: head.LastModified },
+      { IfMatch: head.ETag, IfUnmodifiedSince: older },
+      { IfMatch: `"missing", ${head.ETag}` },
+    ]) {
+      const response = await client.send(new Command({ Bucket, Key, ...condition }));
+      if ('Body' in response) await response.Body?.transformToByteArray();
+    }
+  }
   const listed = await client.send(new ListObjectsV2Command({ Bucket, Prefix: 'media/' }));
   assert.deepEqual(
     listed.Contents?.map((object) => object.Key),
@@ -140,6 +177,37 @@ test('native S3: SDK сохраняет байты, metadata, Range, overwrite �
     }),
   );
   assert.ok(copied.CopyObjectResult?.ETag);
+  for (const condition of [
+    { CopySourceIfModifiedSince: newer },
+    { CopySourceIfUnmodifiedSince: older },
+    { CopySourceIfNoneMatch: head.ETag, CopySourceIfModifiedSince: older },
+    { CopySourceIfMatch: '"missing"' },
+  ])
+    await assert.rejects(
+      client.send(
+        new CopyObjectCommand({
+          Bucket,
+          Key: 'failed-copy',
+          CopySource: `${Bucket}/${encodeURIComponent(Key)}`,
+          ...condition,
+        }),
+      ),
+      { name: 'PreconditionFailed' },
+    );
+  await assert.rejects(
+    client.send(new HeadObjectCommand({ Bucket, Key: 'failed-copy' })),
+    (error: unknown) =>
+      (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404,
+  );
+  await client.send(
+    new CopyObjectCommand({
+      Bucket,
+      Key: 'copy-match',
+      CopySource: `${Bucket}/${encodeURIComponent(Key)}`,
+      CopySourceIfMatch: head.ETag,
+      CopySourceIfUnmodifiedSince: older,
+    }),
+  );
   assert.equal(
     (await client.send(new HeadObjectCommand({ Bucket, Key: 'copy' }))).Metadata?.source,
     'local-test',
@@ -385,13 +453,58 @@ test('native S3: неподдерживаемая операция не выда
     ),
     { name: 'NotImplemented' },
   );
+  assert.equal((await client.send(new GetBucketVersioningCommand({ Bucket }))).Status, undefined);
+  const r2 = await fixture(t, 'r2');
+  await assert.rejects(
+    r2.client.send(new GetBucketVersioningCommand({ Bucket: r2.Bucket })),
+    (error: unknown) =>
+      (error as { $metadata?: { httpStatusCode?: number }; name?: string }).name ===
+        'NotImplemented' &&
+      (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 501,
+  );
+  for (const signingRegion of ['auto', 'us-east-1', '']) {
+    const url = await getSignedUrl(r2.client, new HeadBucketCommand({ Bucket: r2.Bucket }), {
+      expiresIn: 60,
+      signingRegion,
+    });
+    const response = await fetch(url, { method: 'HEAD' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('x-amz-bucket-region'), 'auto');
+  }
 });
 
 test('native S3: UploadPartCopy копирует Range в multipart через реальный SDK', async (t) => {
   const { client, Bucket } = await fixture(t);
   await client.send(new PutObjectCommand({ Bucket, Key: 'source', Body: '0123456789' }));
+  const source = await client.send(new HeadObjectCommand({ Bucket, Key: 'source' }));
+  assert.ok(source.LastModified);
+  const older = new Date(source.LastModified.getTime() - 1000);
+  const newer = new Date(source.LastModified.getTime() + 1000);
   const Key = 'copied-part';
   const { UploadId } = await client.send(new CreateMultipartUploadCommand({ Bucket, Key }));
+  for (const condition of [
+    { CopySourceIfModifiedSince: newer },
+    { CopySourceIfUnmodifiedSince: older },
+    { CopySourceIfNoneMatch: source.ETag, CopySourceIfModifiedSince: older },
+    { CopySourceIfMatch: '"missing"' },
+  ])
+    await assert.rejects(
+      client.send(
+        new UploadPartCopyCommand({
+          Bucket,
+          Key,
+          UploadId,
+          PartNumber: 1,
+          CopySource: `${Bucket}/source`,
+          ...condition,
+        }),
+      ),
+      { name: 'PreconditionFailed' },
+    );
+  assert.equal(
+    (await client.send(new ListPartsCommand({ Bucket, Key, UploadId }))).Parts?.length ?? 0,
+    0,
+  );
   const copied = await client.send(
     new UploadPartCopyCommand({
       Bucket,
@@ -400,6 +513,8 @@ test('native S3: UploadPartCopy копирует Range в multipart через �
       PartNumber: 1,
       CopySource: `${Bucket}/source`,
       CopySourceRange: 'bytes=2-6',
+      CopySourceIfMatch: source.ETag,
+      CopySourceIfUnmodifiedSince: older,
     }),
   );
   assert.ok(copied.CopyPartResult?.ETag);

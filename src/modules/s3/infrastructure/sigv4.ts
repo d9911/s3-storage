@@ -6,6 +6,7 @@ export interface S3AuthenticationOptions {
   accessKeyId: string;
   secretAccessKey: string;
   region: string;
+  compatibility?: 's3' | 'r2';
   now?: () => Date;
 }
 
@@ -17,6 +18,15 @@ export interface S3Authentication {
 const algorithm = 'AWS4-HMAC-SHA256';
 const maximumSkew = 15 * 60 * 1000;
 const hexadecimalHash = /^[a-f0-9]{64}$/;
+
+export function acceptsS3Region(
+  region: string | undefined,
+  options: Pick<S3AuthenticationOptions, 'region' | 'compatibility'>,
+): boolean {
+  return options.compatibility === 'r2'
+    ? region !== undefined && ['auto', 'us-east-1', ''].includes(region)
+    : region === options.region;
+}
 
 function invalid(message: string): never {
   throw new S3Error('InvalidRequest', message, 400);
@@ -171,7 +181,7 @@ export function authenticateS3(
   if (
     extra.length ||
     scopeDate !== date.slice(0, 8) ||
-    region !== options.region ||
+    !acceptsS3Region(region, options) ||
     service !== 's3' ||
     terminal !== 'aws4_request'
   ) {

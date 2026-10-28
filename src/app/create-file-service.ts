@@ -11,6 +11,7 @@ export function createFileService(
   storage: StoragePort,
   authorizeProject: AuthorizeProject,
   options: ServiceOptions = {},
+  retainedStorage: readonly StoragePort[] = [],
 ): FileService {
   return new FileService(
     repository,
@@ -19,5 +20,6 @@ export function createFileService(
     new ValidatedMediaInspector(),
     new CryptoFileIdentity(),
     options,
+    retainedStorage,
   );
 }

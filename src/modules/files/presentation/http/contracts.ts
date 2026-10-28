@@ -4,12 +4,15 @@ import type { StorageProvider } from '../../domain/file.js';
 import type { StorageAdminService } from '../../application/storage-admin-service.js';
 import type { DirectUploadService } from '../../application/direct-upload-service.js';
 export interface FileHttpOptions {
-  directUploads?: DirectUploadService;
+  directUploads?: Pick<DirectUploadService, keyof DirectUploadService>;
+  directUploadsEnabled?: boolean;
+  directDownloadOrigins?: () => Promise<string[]>;
   maxFileBytes?: (userId: string) => Promise<number>;
   storageAdminService?: StorageAdminService;
   authenticateStorageAdmin?: (header: string | undefined) => Promise<string>;
   storageProvider?: StorageProvider;
   genericFiles?: boolean;
+  uploadsEnabled?: boolean;
   deleteEnabled?: boolean;
   authMode?: AuthMode;
   contentPrefix?: string;

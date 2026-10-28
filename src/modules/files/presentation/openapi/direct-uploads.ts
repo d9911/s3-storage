@@ -28,7 +28,7 @@ function post(
     operationId,
     summary,
     description:
-      'Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.',
+      'Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.',
     requestBody: { required: true, content: { 'application/json': { schema: body } } },
     responses: {
       [status]: {

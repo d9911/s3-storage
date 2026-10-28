@@ -14,6 +14,7 @@ import {
   AbortMultipartUploadCommand,
   CopyObjectCommand,
   UploadPartCopyCommand,
+  type S3ClientConfig,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { DirectUploadStoragePort } from '../../application/ports/direct-upload-storage.js';
@@ -22,11 +23,17 @@ import type { StorageProvider } from '../../domain/file.js';
 import type { Environment } from '../../../../shared/infrastructure/environment.js';
 import { FileError } from '../../../../shared/application/file-error.js';
 
-export type S3Provider = Extract<StorageProvider, 's3' | 'selectel' | 'aws' | 'yandex-object'>;
+export type S3Provider = Extract<
+  StorageProvider,
+  's3' | 'selectel' | 'aws' | 'yandex-object' | 'r2'
+>;
 
 // Провайдеры используют один порт; ключи доступа никогда не передаются браузеру.
 export class S3Storage implements StoragePort, DirectUploadStoragePort {
   private readonly canPresign: boolean;
+  private readonly publicBaseUrl?: string;
+  private readonly signingClient: S3Client;
+  private readonly skipBucketVersioning: boolean;
   readonly client: S3Client;
   readonly bucket: string;
   readonly prefix: string;
@@ -36,7 +43,15 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
   ) {
     const bucket = environment.S3_BUCKET;
     const region =
-      environment.S3_REGION || (provider === 'yandex-object' ? 'ru-central1' : undefined);
+      provider === 'r2'
+        ? 'auto'
+        : environment.S3_REGION || (provider === 'yandex-object' ? 'ru-central1' : undefined);
+    if (
+      provider === 'r2' &&
+      environment.S3_REGION &&
+      !['auto', 'us-east-1'].includes(environment.S3_REGION)
+    )
+      throw new Error('Для R2 используйте S3_REGION=auto');
     if (!bucket || !region) throw new Error('Нужны S3_BUCKET и S3_REGION');
     if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket))
       throw new Error('Неверное имя S3_BUCKET');
@@ -55,30 +70,60 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
     )
       throw new Error('Выберите IAM-токен или S3-ключи, не оба режима');
     if (provider !== 'aws' && !endpoint) throw new Error('Нужен S3_ENDPOINT');
-    if (endpoint) {
-      const url = new URL(endpoint);
+    const publicEndpoint = environment.S3_PUBLIC_ENDPOINT || endpoint;
+    const validateEndpoint = (value: string, name: string) => {
+      const url = new URL(value);
+      // Only the explicit Cloudflare adapter may skip unsupported bucket versioning checks.
+      if (
+        provider === 'r2' &&
+        (url.protocol !== 'https:' ||
+          url.port ||
+          !/^[a-f0-9]{32}(?:\.[a-z0-9-]+)?\.r2\.cloudflarestorage\.com$/.test(url.hostname))
+      )
+        throw new Error('Для R2 нужен HTTPS S3_ENDPOINT Cloudflare');
       if (url.username || url.password || url.search || url.hash || url.pathname !== '/')
-        throw new Error('Неверный S3_ENDPOINT');
+        throw new Error(`Неверный ${name}`);
       if (
         url.protocol !== 'https:' &&
         !(
           url.protocol === 'http:' &&
           environment.S3_ALLOW_INSECURE_LOCAL === 'true' &&
-          ['localhost', '127.0.0.1', '[::1]', 's3mock'].includes(url.hostname)
+          ['localhost', '127.0.0.1', '[::1]', 's3mock', 'files-s3'].includes(url.hostname)
         )
       )
-        throw new Error('S3_ENDPOINT должен использовать HTTPS');
-    }
+        throw new Error(`${name} должен использовать HTTPS`);
+      return url;
+    };
+    const serverUrl = endpoint ? validateEndpoint(endpoint, 'S3_ENDPOINT') : undefined;
+    if (publicEndpoint) validateEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT');
+    const compatibility = environment.S3_COMPATIBILITY;
+    if (compatibility && !['s3', 'r2'].includes(compatibility))
+      throw new Error('Неверный S3_COMPATIBILITY');
+    const localR2 =
+      compatibility === 'r2' &&
+      provider === 's3' &&
+      environment.S3_ALLOW_INSECURE_LOCAL === 'true' &&
+      serverUrl !== undefined &&
+      ['localhost', '127.0.0.1', '[::1]', 'files-s3'].includes(serverUrl.hostname);
+    if (compatibility === 'r2' && !localR2)
+      throw new Error('S3_COMPATIBILITY=r2 разрешён только для явно включённого локального S3');
+    this.skipBucketVersioning = provider === 'r2' || localR2;
     if (!!environment.S3_ACCESS_KEY_ID !== !!environment.S3_SECRET_ACCESS_KEY)
       throw new Error('Нужны оба S3-ключа');
     if (provider !== 'aws' && !environment.S3_ACCESS_KEY_ID && !iamToken)
       throw new Error('Нужны S3-ключи доступа');
     this.canPresign = !iamToken && !!environment.S3_ACCESS_KEY_ID;
+    if (environment.S3_PUBLIC_BASE_URL) {
+      const base = new URL(environment.S3_PUBLIC_BASE_URL);
+      if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash)
+        throw new Error('S3_PUBLIC_BASE_URL должен быть HTTPS без credentials, query и fragment');
+      this.publicBaseUrl = base.href.replace(/\/+$/, '');
+    }
     this.bucket = bucket;
     this.prefix = environment.S3_KEY_PREFIX ?? 'timepost/';
     if (!/^[a-zA-Z0-9/_-]*$/.test(this.prefix) || this.prefix.startsWith('/'))
       throw new Error('Неверный S3_KEY_PREFIX');
-    this.client = new S3Client({
+    const clientOptions: S3ClientConfig = {
       region,
       ...(endpoint ? { endpoint } : {}),
       forcePathStyle: environment.S3_FORCE_PATH_STYLE !== 'false',
@@ -107,7 +152,31 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
               },
             }
           : {}),
-    });
+    };
+    this.client = new S3Client(clientOptions);
+    this.signingClient =
+      publicEndpoint && publicEndpoint !== endpoint
+        ? new S3Client({ ...clientOptions, endpoint: publicEndpoint })
+        : this.client;
+  }
+  get supportsDirectUploads(): boolean {
+    return this.canPresign;
+  }
+  publicUrl(id: string, objectKey?: string): string | undefined {
+    if (!this.publicBaseUrl) return undefined;
+    const key = objectKey ? this.objectKey(objectKey) : this.key(id);
+    return `${this.publicBaseUrl}/${key.split('/').map(encodeURIComponent).join('/')}`;
+  }
+  async uploadOrigin(): Promise<string> {
+    // Resolve the SDK's actual endpoint (including virtual-host buckets) without network I/O.
+    const signed = await this.presignPut(
+      'incoming/capabilities/probe',
+      'application/octet-stream',
+      1,
+      {},
+      1,
+    );
+    return new URL(signed).origin;
   }
   key(id: string) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
@@ -118,6 +187,8 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
     await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }), {
       abortSignal: AbortSignal.timeout(15000),
     });
+    // Cloudflare R2 has no S3 bucket versioning API; HeadBucket still verifies access.
+    if (this.skipBucketVersioning) return;
     const versioning = await this.client.send(
       new GetBucketVersioningCommand({ Bucket: this.bucket }),
       { abortSignal: AbortSignal.timeout(15000) },
@@ -167,7 +238,7 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
       throw new FileError('INVALID_FILE_ID', 'Неверный ключ объекта');
     return key;
   }
-  private presignOptions(expiresIn: number) {
+  private presignOptions(expiresIn: number, signContentType = true) {
     if (!this.canPresign)
       throw new FileError(
         'STORAGE_NOT_CONFIGURED',
@@ -175,7 +246,13 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
       );
     if (!Number.isInteger(expiresIn) || expiresIn < 1 || expiresIn > 3600)
       throw new FileError('STORAGE_NOT_CONFIGURED', 'Неверный срок подписанной ссылки');
-    return { expiresIn, signableHeaders: new Set(['content-type', 'content-length']) };
+    return {
+      expiresIn,
+      signableHeaders: new Set(
+        signContentType ? ['content-type', 'content-length'] : ['content-length'],
+      ),
+      ...(!signContentType ? { unsignableHeaders: new Set(['content-type']) } : {}),
+    };
   }
   async presignPut(
     key: string,
@@ -185,7 +262,7 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
     expiresIn: number,
   ) {
     return getSignedUrl(
-      this.client,
+      this.signingClient,
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: this.objectKey(key),
@@ -198,11 +275,17 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
     );
   }
   async presignGet(key: string, fileName: string, expiresIn: number) {
+    return this.presignDownload(this.objectKey(key), fileName, expiresIn);
+  }
+  async presignFileGet(id: string, fileName: string, expiresIn: number) {
+    return this.presignDownload(this.key(id), fileName, expiresIn);
+  }
+  private async presignDownload(key: string, fileName: string, expiresIn: number) {
     return getSignedUrl(
-      this.client,
+      this.signingClient,
       new GetObjectCommand({
         Bucket: this.bucket,
-        Key: this.objectKey(key),
+        Key: key,
         ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       }),
       this.presignOptions(expiresIn),
@@ -231,7 +314,7 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
     expiresIn: number,
   ) {
     return getSignedUrl(
-      this.client,
+      this.signingClient,
       new UploadPartCommand({
         Bucket: this.bucket,
         Key: this.objectKey(key),
@@ -239,7 +322,7 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
         PartNumber: partNumber,
         ContentLength: sizeBytes,
       }),
-      this.presignOptions(expiresIn),
+      this.presignOptions(expiresIn, false),
     );
   }
   async listParts(key: string, uploadId: string) {

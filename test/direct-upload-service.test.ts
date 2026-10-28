@@ -15,7 +15,7 @@ import { FileError } from '../src/shared/application/file-error.js';
 
 const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const input = { projectId: '2', fileName: 'photo.png', mimeType: 'image/png', sizeBytes: 3 };
-function harness() {
+function harness(provider: 'yandex-object' | 'r2' | 'aws' = 'yandex-object') {
   const calls: string[] = [];
   const files = new Map<string, FileRecord>();
   let bytes: Buffer = Buffer.from('png');
@@ -54,14 +54,23 @@ function harness() {
     },
   };
   const storage: DirectUploadStoragePort = {
+    provider,
     bucket: 'test-media',
     async presignPut() {
       calls.push('sign');
       if (failSign) throw new Error('sign failure');
       return 'https://signed.example.test';
     },
-    async presignGet() {
+    async presignGet(key) {
+      calls.push(`sign-download:${key}`);
       return 'https://download.example.test';
+    },
+    async presignFileGet(fileId, fileName, expiresIn) {
+      calls.push(`sign-legacy:${fileId}`);
+      assert.equal(fileId, id);
+      assert.equal(fileName, input.fileName);
+      assert.equal(expiresIn, 900);
+      return 'https://legacy-download.example.test';
     },
     async createMultipart() {
       calls.push('multipart-init');
@@ -149,6 +158,7 @@ function harness() {
   );
   return {
     service,
+    storage,
     calls,
     files,
     setBytes(value: Buffer) {
@@ -233,18 +243,41 @@ test('valid PNG completes incoming to media with SHA256 and ready; retry is idem
   const bytes = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#123456' } })
     .png()
     .toBuffer();
-  const h = harness();
-  h.setBytes(bytes);
-  await h.service.init('1', { ...input, sizeBytes: bytes.length });
-  const result = await h.service.complete('1', id);
-  assert.equal(result.status, 'ready');
-  assert.equal(result.sha256, createHash('sha256').update(bytes).digest('hex'));
-  assert.equal(result.width, 1);
-  assert.ok(h.calls.indexOf('promote') < h.calls.indexOf('ready'));
-  assert.ok(h.calls.indexOf('ready') < h.calls.indexOf('delete-incoming'));
-  await assert.rejects(readFile(h.inspectedPath), { code: 'ENOENT' });
-  await h.service.complete('1', id);
-  assert.equal(h.calls.filter((call) => call === 'promote').length, 1);
+  for (const provider of ['yandex-object', 'r2', 'aws'] as const) {
+    const h = harness(provider);
+    h.setBytes(bytes);
+    await h.service.init('1', { ...input, sizeBytes: bytes.length });
+    const result = await h.service.complete('1', id);
+    assert.equal(result.provider, provider);
+    assert.equal(result.status, 'ready');
+    assert.equal(result.sha256, createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(result.width, 1);
+    assert.ok(h.calls.indexOf('promote') < h.calls.indexOf('ready'));
+    assert.ok(h.calls.indexOf('ready') < h.calls.indexOf('delete-incoming'));
+    await assert.rejects(readFile(h.inspectedPath), { code: 'ENOENT' });
+    await h.service.complete('1', id);
+    assert.equal(h.calls.filter((call) => call === 'promote').length, 1);
+    assert.equal((await h.service.downloadUrl(result)).url, 'https://download.example.test');
+    const legacy = { ...result, objectKey: null, incomingKey: null, bucket: null };
+    assert.deepEqual(await h.service.downloadUrl(legacy), {
+      url: 'https://legacy-download.example.test',
+      expiresIn: 900,
+    });
+    assert.equal(
+      (await h.service.downloadUrl({ ...legacy, bucket: h.storage.bucket })).url,
+      'https://legacy-download.example.test',
+    );
+    const signed = h.calls.length;
+    for (const file of [
+      { ...legacy, provider: 'simulator' as const },
+      { ...legacy, bucket: 'wrong-bucket' },
+      { ...result, bucket: null },
+    ])
+      await assert.rejects(h.service.downloadUrl(file), /текущего бакета/);
+    assert.equal(h.calls.length, signed);
+    delete h.storage.presignFileGet;
+    await assert.rejects(h.service.downloadUrl(legacy), /старых файлов не настроено/);
+  }
 });
 
 test('multipart rejects mismatched part ETags before S3 completion', async () => {
