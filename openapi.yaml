@@ -3777,15 +3777,27 @@ paths:
                         additionalProperties:
                           type: string
                         type: object
+                      mediaFileId:
+                        format: uuid
+                        type: string
                       mode:
                         enum:
                           - put
                           - multipart
                         type: string
+                      objectKey:
+                        description: Постоянный ключ media; объект доступен только после complete.
+                        type: string
                       partCount:
                         type: integer
                       partSize:
                         type: integer
+                      publicationUrl:
+                        description: >-
+                          Будущий публичный HTTPS URL при настроенном публичном домене. Доступен после complete;
+                          uploadUrl используется только для PUT.
+                        format: uri
+                        type: string
                       uploadId:
                         format: uuid
                         type: string

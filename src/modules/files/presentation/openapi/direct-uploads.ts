@@ -71,6 +71,17 @@ export const directUploadPaths: OpenAPIV3.PathsObject = {
         required: ['uploadId', 'mode', 'expiresAt'],
         properties: {
           uploadId,
+          mediaFileId: uploadId,
+          objectKey: {
+            type: 'string',
+            description: 'Постоянный ключ media; объект доступен только после complete.',
+          },
+          publicationUrl: {
+            type: 'string',
+            format: 'uri',
+            description:
+              'Будущий публичный HTTPS URL при настроенном публичном домене. Доступен после complete; uploadUrl используется только для PUT.',
+          },
           mode: { type: 'string', enum: ['put', 'multipart'] },
           expiresAt: { type: 'string', format: 'date-time' },
           uploadUrl: { type: 'string', format: 'uri' },

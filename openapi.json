@@ -1728,7 +1728,7 @@
       "post": {
         "operationId": "initMediaUpload",
         "summary": "Зарезервировать квоту и получить presigned PUT или multipart-сессию",
-        "description": "Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.",
+        "description": "Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1805,6 +1805,19 @@
                         "uploadId": {
                           "type": "string",
                           "format": "uuid"
+                        },
+                        "mediaFileId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "objectKey": {
+                          "type": "string",
+                          "description": "Постоянный ключ media; объект доступен только после complete."
+                        },
+                        "publicationUrl": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "Будущий публичный HTTPS URL при настроенном публичном домене. Доступен после complete; uploadUrl используется только для PUT."
                         },
                         "mode": {
                           "type": "string",
@@ -2112,7 +2125,7 @@
       "post": {
         "operationId": "signMediaPart",
         "summary": "Получить presigned PUT части (16 MiB; последняя короче)",
-        "description": "Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.",
+        "description": "Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2792,7 +2805,7 @@
       "post": {
         "operationId": "cancelMediaUpload",
         "summary": "Поставить незавершённую загрузку в очередь удаления",
-        "description": "Требуется доступ на запись в проект. Только Yandex Object Storage со статическими серверными ключами. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.",
+        "description": "Требуется доступ на запись в проект. Для S3-совместимых провайдеров со статическими серверными ключами, включая Cloudflare R2. Presigned URL — временное разрешение, секретный ключ браузеру не передаётся.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5022,7 +5035,8 @@
                             "s3",
                             "selectel",
                             "aws",
-                            "yandex-object"
+                            "yandex-object",
+                            "r2"
                           ]
                         },
                         "authMode": {
@@ -5052,6 +5066,19 @@
                         },
                         "directUploads": {
                           "type": "boolean"
+                        },
+                        "uploadOrigin": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "Разрешённый origin прямой загрузки текущего S3-провайдера, без подписи и секретов."
+                        },
+                        "downloadOrigins": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uri"
+                          },
+                          "description": "Разрешённые origins скачивания активного и сохранённых хранилищ; без credentials и подписей."
                         },
                         "maxFileBytes": {
                           "type": "integer",
@@ -6324,6 +6351,335 @@
           }
         }
       }
+    },
+    "/api/v1/internal/publication-media": {
+      "post": {
+        "operationId": "getPublicationMediaUrl",
+        "summary": "Получить временный HTTPS URL файла для Instagram publisher",
+        "description": "Только posts-service с HS256 system JWT и files:references:write. Файл должен быть ready и связан с указанными проектом и post:N. URL действителен 900 секунд; в standalone и без direct S3 маршрут недоступен.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "projectId",
+                  "referenceId",
+                  "fileId"
+                ],
+                "properties": {
+                  "projectId": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$"
+                  },
+                  "referenceId": {
+                    "type": "string",
+                    "pattern": "^post:[0-9]+$"
+                  },
+                  "fileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Временный URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "url",
+                        "expiresIn"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "expiresIn": {
+                          "type": "integer",
+                          "enum": [
+                            900
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ошибка проверки доступа, входных данных или зависимости",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileError"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "description": "Проверенный идентификатор корреляции",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Server-Timing": {
+                "description": "Время обработки API до отправки ответа",
+                "schema": {
+                  "type": "string",
+                  "example": "app;dur=12.30"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6365,6 +6721,11 @@
             "type": "string",
             "description": "Приватный путь через same-origin proxy; не внешняя публичная ссылка."
           },
+          "publicationUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Постоянный публичный HTTPS URL для провайдера публикации, только при явно заданном S3_PUBLIC_BASE_URL. Приватный url просмотра сохраняется отдельно."
+          },
           "mimeType": {
             "type": "string",
             "enum": [
@@ -6404,7 +6765,8 @@
               "s3",
               "selectel",
               "aws",
-              "yandex-object"
+              "yandex-object",
+              "r2"
             ]
           },
           "createdAt": {

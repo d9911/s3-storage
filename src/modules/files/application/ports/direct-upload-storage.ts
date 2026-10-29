@@ -3,6 +3,7 @@ import type { StorageProvider } from '../../domain/file.js';
 export interface DirectUploadStoragePort {
   readonly provider: StorageProvider;
   readonly bucket: string;
+  publicUrl?(id: string, objectKey?: string): string | undefined;
   uploadOrigin?(): Promise<string>;
   presignPut(
     key: string,

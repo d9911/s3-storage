@@ -82,6 +82,11 @@ export class DirectUploadService {
     await this.repository.insert(file); // резерв квоты и числа активных загрузок — под блокировкой пользователя.
     const metadata = { 'upload-id': id, 'owner-id': ownerId, 'project-id': input.projectId };
     try {
+      const identity = {
+        mediaFileId: id,
+        objectKey: file.objectKey!,
+        publicationUrl: this.storage.publicUrl?.(id, file.objectKey!),
+      };
       if (input.sizeBytes >= multipartThreshold) {
         const uploadId = await this.storage.createMultipart(incomingKey, input.mimeType, metadata);
         try {
@@ -91,6 +96,7 @@ export class DirectUploadService {
           throw error;
         }
         return {
+          ...identity,
           uploadId: id,
           mode: 'multipart' as const,
           expiresAt: new Date(file.uploadExpiresAt!).toISOString(),
@@ -106,6 +112,7 @@ export class DirectUploadService {
         expiresIn,
       );
       return {
+        ...identity,
         uploadId: id,
         mode: 'put' as const,
         expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),

@@ -42,6 +42,16 @@ test('HTTP direct upload: UI assets/CSP, authorized init, raw signed PUT, comple
     const initialized = await post('/api/v1/media/upload/init', input);
     assert.equal(initialized.status, 201);
     const { data } = await initialized.json();
+    assert.equal(data.mediaFileId, data.uploadId);
+    assert.ok(data.objectKey.startsWith('media/'));
+    assert.equal(
+      data.publicationUrl,
+      publicationBase ? `${publicationBase}/${data.objectKey}` : undefined,
+    );
+    assert.equal(
+      (await fetch(f.origin + `/api/v1/files/${data.mediaFileId}`, { headers })).status,
+      404,
+    );
     assert.equal(
       (await fetch(data.uploadUrl, { method: 'PUT', headers: data.headers, body: bytes })).status,
       200,
@@ -49,6 +59,8 @@ test('HTTP direct upload: UI assets/CSP, authorized init, raw signed PUT, comple
     const complete = await post('/api/v1/media/upload/complete', { uploadId: data.uploadId });
     assert.equal(complete.status, 200);
     const ready = (await complete.json()).data;
+    assert.equal(ready.mediaFileId, data.mediaFileId);
+    assert.equal(ready.publicationUrl, data.publicationUrl);
     assert.equal(ready.directDownload, true);
     assert.equal(ready.sizeBytes, bytes.length);
     assert.equal(ready.storageProvider, provider);
