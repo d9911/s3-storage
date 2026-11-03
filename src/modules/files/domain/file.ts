@@ -1,11 +1,5 @@
 export type StorageProvider =
-  | 'yandex'
-  | 'simulator'
-  | 's3'
-  | 'selectel'
-  | 'aws'
-  | 'yandex-object'
-  | 'r2';
+  'yandex' | 'simulator' | 's3' | 'selectel' | 'aws' | 'yandex-object' | 'r2';
 export type FileStatus = 'pending' | 'ready' | 'deleting' | 'deleted';
 export interface FileRecord {
   id: string;

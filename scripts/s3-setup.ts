@@ -17,7 +17,7 @@ for (let attempt = 0; ; attempt += 1) {
       ['BucketAlreadyOwnedByYou', 'BucketAlreadyExists'].includes(error.name)
     )
       break;
-    if (attempt >= 29) throw new Error('Локальное S3 не готово');
+    if (attempt >= 29) throw new Error('Локальное S3 не готово', { cause: error });
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }

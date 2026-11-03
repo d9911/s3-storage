@@ -271,7 +271,12 @@ export class S3Storage implements StoragePort, DirectUploadStoragePort {
         Metadata: metadata,
         IfNoneMatch: '*',
       }),
-      this.presignOptions(expiresIn),
+      {
+        ...this.presignOptions(expiresIn),
+        unhoistableHeaders: new Set(
+          Object.keys(metadata).map((name) => `x-amz-meta-${name.toLowerCase()}`),
+        ),
+      },
     );
   }
   async presignGet(key: string, fileName: string, expiresIn: number) {

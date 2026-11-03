@@ -193,7 +193,15 @@ test('upload init authorizes project before reservation; foreign owners cannot c
   assert.equal(h.files.size, 0);
   assert.ok(!h.calls.includes('sign'));
   const owned = harness();
-  await owned.service.init('1', input);
+  const started = await owned.service.init('1', input);
+  assert.ok(started.mode === 'put');
+  assert.deepEqual(started.headers, {
+    'Content-Type': 'image/png',
+    'If-None-Match': '*',
+    'x-amz-meta-upload-id': id,
+    'x-amz-meta-owner-id': '1',
+    'x-amz-meta-project-id': '2',
+  });
   const before = owned.calls.length;
   await assert.rejects(owned.service.complete('9', id), /не найдена/);
   await assert.rejects(owned.service.cancel('9', id), /не найдена/);

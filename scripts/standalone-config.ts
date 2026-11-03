@@ -1,12 +1,5 @@
 export type StandaloneAction =
-  | 'start'
-  | 'stop'
-  | 'ps'
-  | 'logs'
-  | 'smoke'
-  | 'config'
-  | 'test-db'
-  | 'test-references';
+  'start' | 'stop' | 'ps' | 'logs' | 'smoke' | 'config' | 'test-db' | 'test-references';
 export type StandaloneEnvironment = Readonly<Record<string, string | undefined>>;
 
 export function standaloneArguments(

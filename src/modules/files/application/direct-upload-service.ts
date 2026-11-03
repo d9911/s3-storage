@@ -117,7 +117,13 @@ export class DirectUploadService {
         mode: 'put' as const,
         expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString(),
         uploadUrl,
-        headers: { 'Content-Type': input.mimeType, 'If-None-Match': '*' },
+        headers: {
+          'Content-Type': input.mimeType,
+          'If-None-Match': '*',
+          ...Object.fromEntries(
+            Object.entries(metadata).map(([name, value]) => [`x-amz-meta-${name}`, value]),
+          ),
+        },
       };
     } catch (error) {
       await this.repository.cancelUpload(id, ownerId);

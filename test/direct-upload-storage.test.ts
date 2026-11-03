@@ -31,7 +31,10 @@ test('direct PUT and GET links use Yandex SigV4, signed constraints and metadata
     assert.match(url.searchParams.get('X-Amz-SignedHeaders')!, /content-length/);
     assert.match(url.searchParams.get('X-Amz-SignedHeaders')!, /content-type/);
     assert.match(url.searchParams.get('X-Amz-SignedHeaders')!, /if-none-match/);
-    assert.equal(url.searchParams.get('x-amz-meta-upload-id'), 'upload');
+    assert.equal(url.searchParams.get('x-amz-meta-upload-id'), null);
+    assert.ok(
+      url.searchParams.get('X-Amz-SignedHeaders')!.split(';').includes('x-amz-meta-upload-id'),
+    );
     const get = new URL(
       await storage.presignGet('media/user/project/media/original.mp4', 'видео.mp4', 60),
     );
