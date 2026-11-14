@@ -15,3 +15,11 @@ Icon*
 .git
 dist
 documentation
+
+# Local reports, indexes and database backups are not build inputs.
+.env*
+graphify-out
+reports
+ci-reports
+test-results
+playwright-report
