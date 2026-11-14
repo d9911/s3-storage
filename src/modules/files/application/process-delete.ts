@@ -3,14 +3,14 @@ import type { StoragePort } from './ports/object-storage.js';
 import type { DirectUploadStoragePort } from './ports/direct-upload-storage.js';
 export async function processDelete(
   repository: DeleteRepositoryPort,
-  storage: Pick<StoragePort, 'provider' | 'delete'>,
+  storage: Pick<StoragePort, 'provider' | 'bucket' | 'delete'>,
 ) {
   const job = await repository.claimDelete(storage.provider ?? 'yandex');
   if (!job) return false;
   try {
+    if (job.bucket && job.bucket !== storage.bucket) throw new Error('Объект другого бакета');
     if (job.incomingKey && 'abortMultipart' in storage && 'deleteObject' in storage) {
       const direct = storage as Pick<StoragePort, 'provider' | 'delete'> & DirectUploadStoragePort;
-      if (job.bucket && job.bucket !== direct.bucket) throw new Error('Объект другого бакета');
       if (job.multipartUploadId) {
         try {
           await direct.abortMultipart(job.incomingKey, job.multipartUploadId);

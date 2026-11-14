@@ -72,6 +72,7 @@ export class FileService {
       fileName,
       sha256: this.identity.checksum(bytes),
       provider: this.storage.provider ?? 'yandex',
+      bucket: this.storage.bucket ?? null,
     };
     await this.repository.insert(file);
     // Незавершённая загрузка остаётся pending и никогда не отдаётся как сохранённый файл.

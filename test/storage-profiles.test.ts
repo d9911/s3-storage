@@ -121,6 +121,48 @@ function metadataRepository() {
   return { rows, listedProviders, repository };
 }
 
+test('proxy S3 upload retains its bucket and rejects access after a bucket switch', async () => {
+  const storage = new S3Storage({
+    S3_BUCKET: 'original-bucket',
+    S3_REGION: 'test',
+    S3_ENDPOINT: 'https://storage.example.test',
+    S3_ACCESS_KEY_ID: 'test-access',
+    S3_SECRET_ACCESS_KEY: 'test-secret',
+  });
+  storage.client.send = (async () => ({})) as typeof storage.client.send;
+  try {
+    const { repository, rows } = metadataRepository();
+    const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#3b7' } })
+      .png()
+      .toBuffer();
+    const file = await createFileService(repository, storage, async () => {}).upload(
+      '1',
+      '3',
+      bytes,
+      'image/png',
+      'photo.png',
+    );
+    assert.equal(file.bucket, 'original-bucket');
+    assert.equal(rows.get(file.id)!.bucket, 'original-bucket');
+    const switchedStorage = {
+      provider: 's3' as const,
+      bucket: 'new-bucket',
+      async ready() {},
+      async upload() {},
+      async download() {
+        throw new Error('Must not read another bucket');
+      },
+      async delete() {
+        throw new Error('Must not delete another bucket');
+      },
+    };
+    const switched = createFileService(repository, switchedStorage, async () => {});
+    await assert.rejects(switched.metadata(file.id, '1'), errorCode('STORAGE_PROVIDER_MISMATCH'));
+  } finally {
+    storage.client.destroy();
+  }
+});
+
 test('retained profile parser isolates endpoint and credentials and rejects unknown configuration', async () => {
   const active = {
     S3_ENDPOINT: 'https://active.example.test',

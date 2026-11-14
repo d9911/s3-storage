@@ -22,7 +22,7 @@
       "url": "https://t.me/d9911/"
     }
   ],
-  "license": "GPL-3.0-only-or-later",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "start": "node dist/src/server.js",
     "openapi:generate": "npm run build && node dist/scripts/openapi.js",

@@ -20,6 +20,25 @@ Almacenamiento privado de archivos con interfaz de gestión, metadatos en Postgr
 
 AWS SDK for S3 · ffprobe · HTML / CSS.
 
+## API y desarrollo local
+
+[OpenAPI](openapi.json) describe las capacidades, el acceso privado a archivos,
+las cargas PUT/multipart, las referencias de publicaciones y las políticas de
+almacenamiento. Las cargas usan el proveedor activo; los perfiles conservados
+permiten acceder a archivos anteriores. Las nuevas cargas S3 mediante la API
+también guardan el bucket; el borrado rechaza un bucket distinto del configurado.
+Los registros antiguos sin bucket necesitan conservar su configuración original.
+
+```sh
+make start       # API independiente, PostgreSQL y worker
+make start-s3    # servidor S3 propio para desarrollo
+npm test
+```
+
+El servidor S3 propio implementa una parte de S3, no todas las funciones de
+AWS S3, Cloudflare R2 o los servicios de Yandex. Los adaptadores de nube necesitan
+credenciales y almacenamiento del proveedor correspondiente.
+
 ## Capturas de pantalla
 
 ![Interfaz de escritorio](assets/screenshots/storage-desktop.png)

@@ -20,6 +20,25 @@ Private file storage with a management UI, PostgreSQL metadata, Cloudflare R2 / 
 
 AWS SDK for S3 · ffprobe · HTML / CSS.
 
+## API and local development
+
+[OpenAPI](openapi.json) describes storage capabilities, private file access, direct
+PUT/multipart uploads, post references and storage policies. Uploads use the active
+provider; configured retained profiles keep access to files from previous providers.
+New S3 uploads through the API also record their bucket; deletion refuses a saved
+bucket that differs from the configured one. Older records without a bucket need
+their original storage configuration preserved.
+
+```sh
+make start       # standalone API, PostgreSQL and worker
+make start-s3    # separate native S3 development server
+npm test
+```
+
+The native S3 server implements a subset of S3; it is not a complete replacement
+for every AWS S3, Cloudflare R2 or Yandex service. Configuring a cloud adapter
+requires that provider's credentials and storage.
+
 ## Screenshots
 
 ![Desktop interface](assets/screenshots/storage-desktop.png)

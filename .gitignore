@@ -1,5 +1,16 @@
 node_modules/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+/secrets/
+/backups/
+/data/
 coverage/
 dist/
 documentation/
@@ -9,3 +20,4 @@ documentation/
 .DS_Store
 .env.native-s3
 Icon
+Icon?

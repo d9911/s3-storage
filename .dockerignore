@@ -1,6 +1,17 @@
 node_modules
 .env
 .env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+secrets
+backups
+data
+.DS_Store
+Icon*
 .git
 dist
 documentation

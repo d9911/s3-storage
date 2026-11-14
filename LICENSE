@@ -1,8 +1,19 @@
+Timepost Files
+Copyright (C) 2024-2025 Denis Gutsuliak (d9911.org)
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License below for details.
+
                       GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
-          Copyright (C) 2024-2025 Denis Gutsuliak (d9911.org)
-                         FULL LICENSE TEXT
-            https://www.gnu.org/licenses/gpl-3.0.txt
 
 Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
 Everyone is permitted to copy and distribute verbatim copies
@@ -675,40 +686,3 @@ may consider it more useful to permit linking proprietary applications with
 the library. If this is what you want to do, use the GNU Lesser General
 Public License instead of this License. But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
-
----
-
-## or short to read
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software in the following ways:
-
-1. **Private Use**: You may use the Software for private, non-commercial purposes.
-2. **Personal Projects**: You may modify and use the Software for your personal projects.
-3. **Learning**: You may study and learn from the Software.
-
-**RESTRICTIONS:**
-
-1. **No Public Distribution**: You may NOT distribute, publish, or make the Software publicly available without explicit written permission from the copyright holder.
-2. **No Commercial Use**: You may NOT use the Software for commercial purposes without explicit written permission from the copyright holder.
-3. **No Public Repositories**: You may NOT host the Software in public repositories, websites, or any public platforms without explicit written permission from the copyright holder.
-4. **Attribution Required**: If you use the Software in any permitted way, you must include the original copyright notice and this license.
-
-**PERMISSION REQUESTS:**
-
-To request permission for public use, commercial use, or distribution, please contact the copyright holder with:
-
-- Your intended use case
-- The specific way you plan to use the Software
-- Your contact information
-
-The copyright holder reserves the right to grant or deny permission at their sole discretion.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
