@@ -21,3 +21,4 @@ documentation/
 .env.native-s3
 Icon
 Icon?
+package-lock.json
